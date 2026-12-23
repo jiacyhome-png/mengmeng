@@ -443,12 +443,12 @@ A：不能。撤销会回滚该题的星星与连击（v1.1.1 起）。
 - 主页启动器的 KPM 路径（`/var/local/kmc/bin/kpm`）未在所有越狱方案上验证；若失效需按本机情况调整。
 - 语文「古诗小学堂」中「歌声振林樾」的「樾」字对学前儿童偏难，讲解中已标注拼音。
 - 数学题为代码生成，干扰项为正确答案 ±1/±2/±3 的邻近值，未做难度分级。
-- 本仓库尚未添加 `LICENSE` 文件；如需正式开源，请先补充许可声明。
 
 ---
 
 ## 致谢与许可
 
+- 本插件以 **MIT 许可**开源，详见仓库根目录 [`LICENSE`](./LICENSE)。
 - 架构参考 [hitliang/kindle-shizi](https://github.com/hitliang/kindle-shizi)（MIT），复用其艾宾浩斯 SRS 引擎与原子存储设计思路。
 - 运行于 [KOReader](https://github.com/koreader/koreader)（AGPL-3.0）。
 - 题库内容仅供个人学习与家庭教学使用。
