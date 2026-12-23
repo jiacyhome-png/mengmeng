@@ -466,9 +466,13 @@ local function run()
                     guard = guard + 1
                     local st2 = gs._game_state
                     local a, b
+                    local function alreadyFlipped(idx)
+                        for _, f in ipairs(st2.flips) do if f == idx then return true end end
+                        return false
+                    end
                     for i = 1, #st2.cells do
                         local pi = st2.cells[i].pair
-                        if not st2.matched[pi] and not st2.flips[i] then
+                        if not st2.matched[pi] and not alreadyFlipped(i) then
                             for j = i + 1, #st2.cells do
                                 if st2.cells[j].pair == pi and not st2.matched[pi] then a, b = i, j break end
                             end
@@ -481,9 +485,19 @@ local function run()
                     tapNode(cc[a])
                     fake_now = fake_now + 1
                     _, cc = collectWidgets(gs)
-                    -- cc indices match cell grid order 1..n
-                    for _, node in ipairs(cc) do
-                        -- tap by matching position in layout; easier: tap the b-th cell
+                    -- REGRESSION: tapping card N must reveal card N, not always the
+                    -- first card. flips is an ARRAY of indices; reading it as
+                    -- flips[cell_idx] made every tap reveal cell #1.
+                    -- Verify on EVERY first flip, not just one sampled index.
+                    do
+                        local _, after = collectWidgets(gs)
+                        local shown = {}
+                        for k, cell in ipairs(after) do
+                            if cell.state == "shown" then shown[#shown + 1] = k end
+                        end
+                        check(#shown == 1 and shown[1] == a,
+                            "tap card " .. a .. " reveals exactly card " .. a ..
+                            " (got " .. tostring(shown[1] or "none") .. ") in " .. q.id)
                     end
                     tapNode(cc[b])
                 end

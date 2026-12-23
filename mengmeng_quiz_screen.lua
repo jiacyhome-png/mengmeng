@@ -377,6 +377,16 @@ function QuizScreen:renderFlip(q, max_w, max_h)
     return content
 end
 
+-- st.flips is an ARRAY of flipped cell indices (pushed in tap order), NOT a set
+-- keyed by cell index. Reading it as st.flips[cell_idx] made every tap reveal
+-- the first card instead of the tapped one, so membership must be a scan.
+local function isFlipped(flips, cell_idx)
+    for _, f in ipairs(flips or {}) do
+        if f == cell_idx then return true end
+    end
+    return false
+end
+
 -- Interactive games: spot-the-target (single or multi), memory match, sum-to-target.
 function QuizScreen:renderGame(q, max_w, max_h)
     local g = q.game or {}
@@ -482,7 +492,7 @@ function QuizScreen:renderGame(q, max_w, max_h)
                 if kind == "match" then
                     if pair_id and st.matched[pair_id] then
                         state = "matched"
-                    elseif st.flips[cell_idx] then
+                    elseif isFlipped(st.flips, cell_idx) then
                         state = "shown"
                     else
                         state = "hidden"
@@ -530,7 +540,7 @@ function QuizScreen:renderGame(q, max_w, max_h)
                             end
                         elseif kind == "match" then
                             if pair_id and st.matched[pair_id] then return end
-                            for _, f in ipairs(st.flips) do if f == cell_idx then return end end
+                            if isFlipped(st.flips, cell_idx) then return end
                             if #st.flips >= 2 then return end
                             st.flips[#st.flips + 1] = cell_idx
                             if #st.flips == 2 then
