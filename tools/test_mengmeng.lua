@@ -1,0 +1,139 @@
+-- Offline unit tests for mengmeng.koplugin (pure Lua, no KOReader runtime needed).
+-- Run via: python3 tools/run_tests.py
+
+local plugin_path = arg and arg[1] or "."
+package.path = plugin_path .. "/?.lua;" .. plugin_path .. "/modules/?.lua;" .. package.path
+
+local asserts = 0
+local function check(cond, msg)
+    asserts = asserts + 1
+    if not cond then error("FAIL: " .. tostring(msg), 2) end
+end
+
+local Registry = require("mengmeng_registry")
+local SRS = require("mengmeng_srs")
+local Storage = require("mengmeng_storage")
+
+local MODULE_FILES = {
+    "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua",
+}
+Registry._test_files = MODULE_FILES
+
+local function run()
+    -- 1. Metadata
+    local meta = dofile(plugin_path .. "/_meta.lua")
+    check(type(meta.fullname) == "string" and meta.fullname ~= "", "meta.fullname")
+    check(type(meta.version) == "string", "meta.version")
+    print("[PASS] 1. Plugin metadata verified")
+
+    -- 2. Registry discovery & contract
+    local modules, errors = Registry.load(plugin_path, loadfile)
+    check(#errors == 0, "registry errors: " .. table.concat(errors, "; "))
+    check(#modules == #MODULE_FILES, "module count = " .. #modules)
+    local expected_ids = { "shizi", "pinyin", "yuwen", "shuxue", "yingyu", "game" }
+    for i, id in ipairs(expected_ids) do
+        check(modules[i].id == id, "module order: " .. id)
+    end
+    print("[PASS] 2. Auto-discovery of " .. #modules .. " modules verified")
+
+    -- 3. All questions conform to the uniform contract, IDs unique
+    local seen_ids = {}
+    local total_questions = 0
+    local kind_counts = {}
+    for _, mod in ipairs(modules) do
+        local all = Registry.getAllQuestions(mod)
+        check(#all > 0, mod.id .. " has questions")
+        for _, q in ipairs(all) do
+            check(Registry.validateQuestion(q) == true, "question contract: " .. q.id)
+            check(q.id:find("^" .. mod.id .. ":"), "question id prefix: " .. q.id)
+            check(not seen_ids[q.id], "duplicate question id: " .. q.id)
+            seen_ids[q.id] = true
+            if q.kind == "game" then
+                check(type(q.game) == "table" and type(q.game.kind) == "string", "game payload: " .. q.id)
+                if q.game.kind == "match" then
+                    check(#(q.game.pairs or {}) >= 2, "game pairs: " .. q.id)
+                else
+                    check(#(q.game.cells or {}) >= 4, "game cells: " .. q.id)
+                end
+            end
+            kind_counts[q.kind] = (kind_counts[q.kind] or 0) + 1
+            total_questions = total_questions + 1
+        end
+        for _, u in ipairs(mod.units) do
+            local uqs = Registry.getUnitQuestions(mod, u.id)
+            check(#uqs > 0, mod.id .. "/" .. u.id .. " unit questions")
+        end
+    end
+    print(string.format("[PASS] 3. %d questions verified (flashcard=%d choice=%d game=%d)",
+        total_questions, kind_counts.flashcard or 0, kind_counts.choice or 0, kind_counts.game or 0))
+
+    -- 4. SRS engine
+    local recs = {}
+    local now = 1000000
+    local r = SRS.recordAnswer(recs, "q1", true, now, false)
+    check(r.stage == 2 and r.due_time > now, "new correct -> stage 2")
+    check(SRS.classify(r, now) == "learning", "classify learning")
+    local mastered = { id = "m", stage = 6, seen = 3, due_time = now + 100000 }
+    check(SRS.classify(mastered, now) == "mastered", "classify mastered before due")
+    check(SRS.classify(mastered, mastered.due_time + 1) == "due", "overdue mastered returns to due")
+    local r2 = SRS.recordAnswer(recs, "q2", false, now, false)
+    check(r2.stage == 0 and r2.lapsed == true, "wrong -> stage 0 lapsed")
+    local r2b = SRS.recordAnswer(recs, "q2", true, now + 10, true)
+    check(r2b.stage == 1, "recovered wrong -> stage 1")
+    local s = SRS.computeStats({ { id = "q1" }, { id = "q2" } }, recs, now)
+    check(s.total == 2 and s.seen_count == 2 and s.weak_count == 1, "computeStats")
+
+    local items = { { id = "a" }, { id = "b" }, { id = "c" } }
+    local queue = SRS.buildQueue(items, {}, { mode = "unit", now = now })
+    check(#queue == 3, "buildQueue unit")
+    local session = SRS.Session.new{ title = "test", records = {}, queue = queue }
+    local res = session:answer(false, now)
+    check(res.scheduled_retry == true, "session schedules retry on miss")
+    check(session:canUndo(), "undo available")
+    check(session:undo() == true, "undo restores")
+    check(session:progress().current == 1, "undo restores index")
+    print("[PASS] 4. Ebbinghaus SRS & session state machine verified")
+
+    -- 5. Storage encode/decode & crash-safe writes
+    local text = Storage.encode(recs, "shizi")
+    check(Storage.decode(text, "shizi").q1.stage == 2, "storage encode/decode")
+    check(Storage.decode(text, "pinyin").q1 == nil, "storage mode isolation")
+    check(Storage.decode("garbage", "shizi") == nil, "storage rejects corrupt text")
+    local path = os.tmpname()
+    local store = Storage.new(path, nil, nil)
+    local loaded, recovered = store:load("shizi")
+    check(type(loaded) == "table" and recovered == false, "first load empty")
+    check(store:save(recs, "shizi") == true, "first save")
+    local loaded2 = store:load("shizi")
+    check(loaded2.q1.stage == 2, "save/load roundtrip")
+    recs.q1.stage = 3
+    check(store:save(recs, "shizi") == true, "second save")
+    local bak = io.open(path .. ".bak", "rb")
+    check(bak ~= nil, "backup file created on second save")
+    if bak then
+        local bak_text = bak:read("*a")
+        bak:close()
+        check(Storage.decode(bak_text, "shizi").q1.stage == 2, "backup holds previous good state")
+    end
+    os.remove(path); os.remove(path .. ".bak")
+    print("[PASS] 5. Atomic TSV storage & .bak recovery verified")
+
+    -- 6. Spot-check module content correctness
+    local shizi = Registry.getUnitQuestions(modules[1], "nature")
+    check(shizi[1].visual and shizi[1].visual.grid == true, "shizi grid visual")
+    local math_qs = Registry.getUnitQuestions(modules[4], "add")
+    check(#math_qs == 45, "10以内加法 45 题")
+    local found_sum = false
+    for _, q in ipairs(math_qs) do
+        if q.id == "shuxue:add:3+4" then
+            found_sum = true
+            check(q.options[q.answer] == "7", "3+4=7")
+        end
+    end
+    check(found_sum, "stable math id")
+    print("[PASS] 6. Module content spot checks verified")
+
+    print(string.format("ALL PASS — %d assertions", asserts))
+end
+
+run()
