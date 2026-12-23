@@ -46,6 +46,29 @@ function Rewards.newState()
     }
 end
 
+-- Snapshot / restore so an uncommitted answer can be rolled back by "撤销"
+-- without letting a child farm stars by answering the same card repeatedly.
+function Rewards.snapshot(state)
+    state = state or Rewards.newState()
+    return {
+        stars = state.stars or 0,
+        combo = state.combo or 0,
+        best_combo = state.best_combo or 0,
+        total_right = state.total_right or 0,
+        total_wrong = state.total_wrong or 0,
+    }
+end
+
+function Rewards.restore(state, snap)
+    if not state or not snap then return state end
+    state.stars = snap.stars or 0
+    state.combo = snap.combo or 0
+    state.best_combo = snap.best_combo or 0
+    state.total_right = snap.total_right or 0
+    state.total_wrong = snap.total_wrong or 0
+    return state
+end
+
 function Rewards.titleFor(stars)
     local title = Rewards.TITLES[1].name
     for _, t in ipairs(Rewards.TITLES) do

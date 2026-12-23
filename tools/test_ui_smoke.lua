@@ -15,8 +15,25 @@ end
 local fake_now = 1000000.0
 local scheduled_tasks = {}
 
-package.preload["time"] = function()
-    return { now = function() return fake_now end }
+-- Mock the REAL KOReader module name ("ui/time"), not "time".
+-- Its now() returns an *fts fixed-point* value, exactly like the device:
+-- ui/time.time.now = monotonic_coarse, and seconds must be read via to_s().
+local FTS_PRECISION = 1e6
+package.preload["ui/time"] = function()
+    return {
+        now = function() return math.floor(fake_now * FTS_PRECISION) end,
+        to_s = function(fts) return fts / FTS_PRECISION end,
+        s = function(sec) return math.floor(sec * FTS_PRECISION) end,
+        since = function(start) return math.floor(fake_now * FTS_PRECISION) - start end,
+    }
+end
+
+-- Guard: the plugin must NEVER fall back to os.clock() (CPU time).
+-- On a real e-ink device os.clock() barely advances while waiting for touch,
+-- which silently swallowed taps on question 2 and on game cells.
+local real_clock = os.clock
+os.clock = function()
+    error("FATAL: os.clock() used as a clock source — CPU time stalls on e-ink", 2)
 end
 
 local function makeClass(parent)
@@ -263,6 +280,96 @@ local function run()
     tapNode(cont2)
     check(session:progress().current == 3, "advanced to question 3")
     print("[PASS] UI-1. Choice -> feedback -> 继续下一题 tap chain works (wall-clock debounce)")
+
+    -- 1b. REGRESSION (reported on device): "第 2 题无法继续下一题".
+    -- Real cause was UI.nowSec() falling back to os.clock() (CPU time), which
+    -- stalls while the e-ink screen sleeps, so the debounce window never expired.
+    -- Here wall time advances but CPU time is frozen (os.clock is a hard error).
+    local r_qs = {}
+    for i = 1, 6 do
+        r_qs[i] = { id = "r:" .. i, kind = "choice", prompt = "Q" .. i,
+                    options = { "A", "B" }, answer = 1, explain = "e" .. i }
+    end
+    local rs, rsess = makeQuizScreen(r_qs)
+    for round = 1, 5 do
+        fake_now = fake_now + 3.0 -- user reads the card for 3 real seconds
+        local rb = collectWidgets(rs)
+        for _, b in ipairs(rb) do
+            if b.title == "A" then tapNode(b) end
+        end
+        check(rs._feedback ~= nil, "round " .. round .. " answered")
+        fake_now = fake_now + 1.0
+        local rc = collectWidgets(rs)
+        local cont
+        for _, b in ipairs(rc) do
+            if type(b.title) == "string" and b.title:find("继续") then cont = b end
+        end
+        check(cont ~= nil, "round " .. round .. " continue button present")
+        tapNode(cont)
+        check(rs._feedback == nil, "round " .. round .. " continue tap accepted (not swallowed)")
+        check(rsess:progress().current == round + 1,
+            "round " .. round .. " advanced to " .. (round + 1) .. ", got " .. rsess:progress().current)
+    end
+    print("[PASS] UI-1b. Regression: questions 2..6 all advance while CPU clock is frozen")
+
+    -- 1c. REGRESSION (reported on device): "游戏第 2 题无法点击选项".
+    -- Cause: advance() used to write self._last_action, which the screen-level
+    -- debounceOk() then rejected for every cell of the NEXT question.
+    local g2_qs = {
+        { id = "g2:1", kind = "game", prompt = "找 1",
+          game = { kind = "spot", cells = { "花", "草", "花", "木" }, targets = { "花" }, max_wrong = 3 } },
+        { id = "g2:2", kind = "game", prompt = "找 2",
+          game = { kind = "spot", cells = { "石", "水", "石", "火" }, targets = { "石" }, max_wrong = 3 } },
+    }
+    local g2, g2sess = makeQuizScreen(g2_qs)
+    for round = 1, 2 do
+        -- NOTE: deliberately do NOT advance the clock between cell taps.
+        -- On device, a child taps two cells within one debounce window; if the
+        -- screen-level debounce was polluted by advance(), the first tap of the
+        -- NEXT question is rejected and the board looks frozen.
+        local guard = 0
+        while not g2._feedback and guard < 10 do
+            guard = guard + 1
+            local _, cells = collectWidgets(g2)
+            local tgt = (round == 1) and "花" or "石"
+            for _, c in ipairs(cells) do
+                if tostring(c.label) == tgt and c.state ~= "matched" then
+                    tapNode(c)
+                    break
+                end
+            end
+        end
+        check(g2._feedback ~= nil, "game round " .. round .. " completable (cells accepted taps)")
+        fake_now = fake_now + 1.0
+        local gb = collectWidgets(g2)
+        local gc
+        for _, b in ipairs(gb) do
+            if type(b.title) == "string" and (b.title:find("继续") or b.title:find("完成啦")) then gc = b end
+        end
+        check(gc ~= nil, "game round " .. round .. " continue present")
+        tapNode(gc)
+    end
+    check(g2sess:progress().current >= 2 or g2sess:isFinished(),
+        "game question 2 was reachable and playable")
+    print("[PASS] UI-1c. Regression: game question 2 cells accept taps after advancing")
+
+    -- 1d. Undo during feedback must roll back stars (no star farming).
+    local u_qs = { { id = "u:1", kind = "choice", prompt = "U", options = { "A", "B" }, answer = 1, explain = "u" } }
+    local us = makeQuizScreen(u_qs)
+    local stars0 = us.rewards_state.stars
+    for attempt = 1, 4 do
+        fake_now = fake_now + 1.0
+        for _, b in ipairs(collectWidgets(us)) do
+            if b.title == "A" then tapNode(b) end
+        end
+        check(us._feedback ~= nil, "undo attempt " .. attempt .. " answered")
+        fake_now = fake_now + 1.0
+        us:undo()
+        check(us._feedback == nil, "undo attempt " .. attempt .. " returned to question")
+    end
+    check(us.rewards_state.stars == stars0,
+        "undo rolls back stars: expected " .. stars0 .. ", got " .. us.rewards_state.stars)
+    print("[PASS] UI-1d. Undo rolls back stars (no farming)")
 
     -- 2. Every game level: render without error, spot shows face-up labels, can be completed by tapping.
     local game_mod

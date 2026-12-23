@@ -52,6 +52,7 @@ local GameCell = InputContainer:extend{
 }
 
 function GameCell:init()
+    self._last_tap = 0
     local bg, fg = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK
     if self.state == "matched" then
         bg, fg = Blitbuffer.COLOR_GRAY_E, Blitbuffer.COLOR_GRAY_3
@@ -93,6 +94,11 @@ end
 
 function GameCell:onTapCell()
     if self.state == "matched" then return true end
+    -- Instance-level debounce: each rebuilt cell is a fresh object, so a new
+    -- question can never inherit a stale lock from the previous one.
+    local now = UI.nowSec()
+    if now - (self._last_tap or 0) < TAP_DEBOUNCE then return true end
+    self._last_tap = now
     if self.on_tap then self.on_tap() end
     return true
 end
@@ -149,16 +155,18 @@ end
 -- Show cheerful feedback first; SRS answer is committed on "继续下一题".
 function QuizScreen:submitAnswer(is_known, chosen_text, right_text)
     if self._feedback then return end -- already showing feedback; also prevents double submit
-    -- Debounce lives at button/cell entry points, never re-checked here (avoids self-lock on game finish).
-    self._last_action = UI.nowSec()
+    -- Debounce lives at button/cell entry points (instance-level), never here.
     local q = self:currentQuestion()
     if not q then return end
+    -- Snapshot rewards so "撤销" can roll back this answer instead of farming stars.
+    local before = Rewards.snapshot(self.rewards_state)
     local reward = Rewards.recordAnswer(self.rewards_state, is_known == true)
     if self.on_rewards_change then self.on_rewards_change(self.rewards_state) end
     resetTransient(self)
     self._feedback = {
         correct = (is_known == true),
         reward = reward,
+        rewards_before = before,
         explain = q.explain or "",
         prompt = q.prompt,
         chosen = chosen_text,
@@ -172,7 +180,6 @@ function QuizScreen:advance()
     local now = UI.nowSec()
     if now - (self._last_advance or 0) < ADVANCE_DEBOUNCE then return end
     self._last_advance = now
-    self._last_action = now -- consume tap budget so next card never eats taps
     local fb = self._feedback
     if not fb then return end
     self.session:answer(fb.correct)
@@ -189,7 +196,12 @@ end
 function QuizScreen:undo()
     if not self:debounceOk() then return end
     if self._feedback then
-        -- Feedback not committed yet: return to the question to try again.
+        -- Feedback not committed yet: roll back stars/combo and return to the question.
+        local before = self._feedback.rewards_before
+        if before then
+            Rewards.restore(self.rewards_state, before)
+            if self.on_rewards_change then self.on_rewards_change(self.rewards_state) end
+        end
         resetTransient(self)
         self:rebuild(false)
         return
@@ -347,7 +359,6 @@ function QuizScreen:renderFlip(q, max_w, max_h)
             title = "查看答案",
             bold = true,
             callback = function()
-                if not self:debounceOk() then return end
                 self._flipped = true
                 self:rebuild(false)
             end,
@@ -494,7 +505,7 @@ function QuizScreen:renderGame(q, max_w, max_h)
                     font_name = self.font_name,
                     on_tap = function()
                         if self._closed or st.done or st.lock then return end
-                        if not self:debounceOk() then return end
+                        -- Debounce is handled per-cell in GameCell:onTapCell, never here.
                         if kind == "spot" then
                             local is_hit = false
                             for _, t in ipairs(st.targets or {}) do

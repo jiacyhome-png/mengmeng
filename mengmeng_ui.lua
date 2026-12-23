@@ -20,14 +20,30 @@ local Screen = Device.screen
 
 local UI = {}
 
--- Wall-clock seconds. os.clock() measures CPU time (barely advances while an
--- e-ink device sleeps), which caused debounce windows to eat user taps.
-local ok_time, KOTime = pcall(require, "time")
+-- Wall-clock seconds (monotonic).
+--
+-- CRITICAL: KOReader ships its clock as "ui/time" (NOT "time"), and time.now()
+-- returns an *fts fixed-point* value that MUST be converted via time.to_s().
+--
+-- NEVER fall back to os.clock(): that is *CPU time*, which barely advances while
+-- an e-ink device sleeps waiting for touch. Using it made every debounce window
+-- swallow real taps ("question 2 won't advance" / "game cells won't respond").
+local ok_time, KOTime = pcall(require, "ui/time")
+local ok_socket, socket = pcall(require, "socket")
+
 function UI.nowSec()
-    if ok_time and type(KOTime) == "table" and type(KOTime.now) == "function" then
-        return KOTime.now()
+    if ok_time and type(KOTime) == "table"
+        and type(KOTime.now) == "function" and type(KOTime.to_s) == "function" then
+        local ok, secs = pcall(function() return KOTime.to_s(KOTime.now()) end)
+        if ok and type(secs) == "number" then return secs end
     end
-    return os.clock()
+    if ok_socket and type(socket) == "table" and type(socket.gettime) == "function" then
+        local ok, secs = pcall(socket.gettime)
+        if ok and type(secs) == "number" then return secs end
+    end
+    -- Last resort: wall clock (1s resolution). Still far safer than CPU time,
+    -- which stalls whenever the device idles.
+    return os.time()
 end
 
 function UI.getCjkFont(preferred)
