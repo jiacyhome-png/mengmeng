@@ -65,6 +65,42 @@ local UNITS = {
             { "walk", "走" }, { "sing", "唱歌" }, { "dance", "跳舞" }, { "read", "读书" },
         },
     },
+    {
+        id = "food", title = "第9关 · 美食与饮品 Food",
+        items = {
+            { "rice", "米饭" },
+            { "bread", "面包" },
+            { "milk", "牛奶" },
+            { "egg", "鸡蛋" },
+            { "water", "水" },
+            { "juice", "果汁" },
+            { "cake", "蛋糕" },
+            { "noodles", "面条" },
+            { "candy", "糖果" },
+            { "cookie", "饼干" },
+            { "tea", "茶" },
+            { "cheese", "奶酪" },
+            { "soup", "汤" },
+            { "honey", "蜂蜜" },
+        },
+    },
+    {
+        id = "traffic", title = "第10关 · 交通工具 Vehicles",
+        items = {
+            { "car", "小汽车" },
+            { "bus", "公交车" },
+            { "bike", "自行车" },
+            { "train", "火车" },
+            { "plane", "飞机" },
+            { "boat", "小船" },
+            { "ship", "轮船" },
+            { "subway", "地铁" },
+            { "taxi", "出租车" },
+            { "rocket", "火箭" },
+            { "truck", "卡车" },
+            { "scooter", "滑板车" },
+        },
+    }
 }
 
 local function pickOptions(items, idx, extractor, correct_value, seed)
@@ -78,7 +114,7 @@ local function pickOptions(items, idx, extractor, correct_value, seed)
         if not dup then opts[#opts + 1] = cand end
         step = step + 1
     end
-    local rot = (seed % 3)
+    local rot = (seed % #opts)
     if rot > 0 then
         local tmp = opts
         opts = {}

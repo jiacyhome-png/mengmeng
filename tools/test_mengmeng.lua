@@ -49,12 +49,34 @@ local function run()
             check(q.id:find("^" .. mod.id .. ":"), "question id prefix: " .. q.id)
             check(not seen_ids[q.id], "duplicate question id: " .. q.id)
             seen_ids[q.id] = true
+            if q.kind == "choice" then
+                local seen_opt = {}
+                for _, o in ipairs(q.options) do
+                    check(not seen_opt[o], "duplicate option text in " .. q.id .. ": " .. tostring(o))
+                    seen_opt[o] = true
+                end
+                check(q.options[q.answer] ~= nil, "answer points to existing option: " .. q.id)
+            end
             if q.kind == "game" then
                 check(type(q.game) == "table" and type(q.game.kind) == "string", "game payload: " .. q.id)
                 if q.game.kind == "match" then
                     check(#(q.game.pairs or {}) >= 2, "game pairs: " .. q.id)
+                    local seen_side = {}
+                    for _, p in ipairs(q.game.pairs) do
+                        check(p[1] ~= p[2], "pair must have two distinct sides: " .. tostring(p[1]))
+                        check(not seen_side[p[1]] and not seen_side[p[2]], "ambiguous duplicate pair text: " .. tostring(p[1]))
+                        seen_side[p[1]] = true
+                        seen_side[p[2]] = true
+                    end
                 else
                     check(#(q.game.cells or {}) >= 4, "game cells: " .. q.id)
+                    if q.game.kind == "spot" then
+                        for _, t in ipairs(q.game.targets or {}) do
+                            local found_t = false
+                            for _, c in ipairs(q.game.cells) do if tostring(c) == tostring(t) then found_t = true end end
+                            check(found_t, "spot target present in cells: " .. q.id .. " target=" .. tostring(t))
+                        end
+                    end
                 end
             end
             kind_counts[q.kind] = (kind_counts[q.kind] or 0) + 1
@@ -63,8 +85,16 @@ local function run()
         for _, u in ipairs(mod.units) do
             local uqs = Registry.getUnitQuestions(mod, u.id)
             check(#uqs > 0, mod.id .. "/" .. u.id .. " unit questions")
+            local unit_ids = {}
+            for _, q in ipairs(uqs) do
+                check(not unit_ids[q.id], "duplicate id within unit " .. u.id .. ": " .. q.id)
+                unit_ids[q.id] = true
+            end
         end
     end
+    local yuwen_qs = nil
+    for _, m in ipairs(modules) do if m.id == "yuwen" then yuwen_qs = Registry.getAllQuestions(m) end end
+    check(yuwen_qs ~= nil and #yuwen_qs >= 450, "yuwen expanded >= 450 questions, got " .. tostring(yuwen_qs and #yuwen_qs))
     print(string.format("[PASS] 3. %d questions verified (flashcard=%d choice=%d game=%d)",
         total_questions, kind_counts.flashcard or 0, kind_counts.choice or 0, kind_counts.game or 0))
 

@@ -1,0 +1,412 @@
+-- Offline UI smoke tests for mengmeng.koplugin.
+-- Mocks KOReader widgets/screen/clock so real mengmeng_ui + mengmeng_quiz_screen run,
+-- then simulates real taps on option buttons, "继续下一题" and game cells.
+
+local plugin_path = arg and arg[1] or "."
+package.path = plugin_path .. "/?.lua;" .. plugin_path .. "/modules/?.lua;" .. package.path
+
+local asserts = 0
+local function check(cond, msg)
+    asserts = asserts + 1
+    if not cond then error("UI SMOKE FAIL: " .. tostring(msg), 2) end
+end
+
+-- Controllable wall clock; os.clock() is deliberately never advanced.
+local fake_now = 1000000.0
+local scheduled_tasks = {}
+
+package.preload["time"] = function()
+    return { now = function() return fake_now end }
+end
+
+local function makeClass(parent)
+    local cls = {}
+    cls.__index = cls
+    cls.super = parent
+    setmetatable(cls, { __index = parent })
+    function cls:extend(def)
+        local sub = {}
+        for k, v in pairs(def or {}) do sub[k] = v end
+        sub.__index = sub
+        return setmetatable(sub, { __index = self })
+    end
+    function cls:new(opts)
+        local obj = {}
+        setmetatable(obj, self)
+        if opts then for k, v in pairs(opts) do obj[k] = v end end
+        if obj.init then obj:init() end
+        return obj
+    end
+    return cls
+end
+
+local Widget = makeClass(nil)
+function Widget:init()
+    if self.dimen and self.dimen.w and self.dimen.h then return end
+    if self.width and self.height then
+        self.dimen = { x = 0, y = 0, w = self.width, h = self.height }
+    elseif self[1] and self[1].getSize then
+        local s = self[1]:getSize()
+        local b = (self.bordersize or 0) * 2
+        self.dimen = { x = 0, y = 0, w = s.w + b, h = s.h + b }
+    else
+        self.dimen = { x = 0, y = 0, w = self.width or 120, h = self.height or 40 }
+    end
+end
+function Widget:getSize() return self.dimen end
+function Widget:free() end
+function Widget:paintTo() end
+
+local InputContainer = makeClass(Widget)
+local VerticalGroup = makeClass(Widget)
+function VerticalGroup:init()
+    local w, h = 0, 0
+    for i = 1, #self do
+        if self[i] and self[i].getSize then
+            local s = self[i]:getSize()
+            w = math.max(w, s.w)
+            h = h + s.h
+        end
+    end
+    self.dimen = { x = 0, y = 0, w = w, h = h }
+end
+local HorizontalGroup = makeClass(Widget)
+function HorizontalGroup:init()
+    local w, h = 0, 0
+    for i = 1, #self do
+        if self[i] and self[i].getSize then
+            local s = self[i]:getSize()
+            w = w + s.w
+            h = math.max(h, s.h)
+        end
+    end
+    self.dimen = { x = 0, y = 0, w = w, h = h }
+end
+local CenterContainer = makeClass(Widget)
+local BottomContainer = makeClass(Widget)
+local FrameContainer = makeClass(Widget)
+local OverlapGroup = makeClass(Widget)
+function OverlapGroup:init()
+    if not (self.dimen and self.dimen.w) then
+        self.dimen = { x = 0, y = 0, w = 1072, h = 1448 }
+    end
+end
+
+local VerticalSpan = makeClass(Widget)
+function VerticalSpan:init() self.dimen = { x = 0, y = 0, w = self.width or 10, h = self.width or 10 } end
+local HorizontalSpan = makeClass(Widget)
+function HorizontalSpan:init() self.dimen = { x = 0, y = 0, w = self.width or 10, h = 10 } end
+
+local TextWidget = makeClass(Widget)
+function TextWidget:init()
+    local sz = (self.face and self.face.size) or 20
+    local t = tostring(self.text or "")
+    local units = 0
+    for _ in t:gmatch("[\0-\x7F]") do units = units + 0.55 end
+    units = math.max(1, #t / 3 + 1) -- rough CJK width estimate
+    self.dimen = { x = 0, y = 0, w = math.min(self.max_width or 2000, units * sz * 0.95), h = sz * 1.4 }
+end
+
+local Font = { getFace = function(self, name, sz) return { name = name, size = sz or 20 } end }
+local function newGeom(o) o = o or {}; o.x = o.x or 0; o.y = o.y or 0; return o end
+local Geom = setmetatable({}, { __call = function(_, o) return newGeom(o) end, __index = { new = function(_, o) return newGeom(o) end } })
+local GestureRange = { new = function(_, o) return o end }
+
+local Device = {
+    screen = {
+        getWidth = function() return 1072 end,
+        getHeight = function() return 1448 end,
+        scaleBySize = function(_, n) return math.floor(n * 1.5) end,
+    },
+    input = { group = { Back = 1 } },
+}
+function Device:hasKeys() return false end
+function Device:hasFrontlight() return false end
+
+local UIManager = {
+    setDirty = function() end,
+    close = function() end,
+    show = function() end,
+    nextTick = function(_, fn) if fn then fn() end end,
+    scheduleIn = function(_, delay, fn) scheduled_tasks[#scheduled_tasks + 1] = fn end,
+}
+local ButtonDialog = makeClass(Widget)
+function ButtonDialog:init() self.dimen = { w = 600, h = 400 } end
+local TitleBar = makeClass(Widget)
+function TitleBar:init() self.dimen = { w = self.width or 1072, h = 110 } end
+function TitleBar:getHeight() return self.dimen.h end
+
+local BB = {}
+for _, c in ipairs({ "COLOR_WHITE", "COLOR_BLACK", "COLOR_GRAY_E", "COLOR_GRAY_3", "COLOR_GRAY_D", "COLOR_DARK_GRAY" }) do
+    BB[c] = 0
+end
+
+local mods = {
+    ["ffi/blitbuffer"] = BB,
+    ["ui/widget/buttondialog"] = ButtonDialog,
+    ["ui/widget/container/bottomcontainer"] = BottomContainer,
+    ["ui/widget/container/centercontainer"] = CenterContainer,
+    ["ui/widget/container/framecontainer"] = FrameContainer,
+    ["ui/widget/container/inputcontainer"] = InputContainer,
+    ["device"] = Device,
+    ["ui/font"] = Font,
+    ["ui/geometry"] = Geom,
+    ["ui/gesturerange"] = GestureRange,
+    ["ui/widget/horizontalgroup"] = HorizontalGroup,
+    ["ui/widget/horizontalspan"] = HorizontalSpan,
+    ["ui/widget/overlapgroup"] = OverlapGroup,
+    ["ui/widget/textwidget"] = TextWidget,
+    ["ui/widget/titlebar"] = TitleBar,
+    ["ui/uimanager"] = UIManager,
+    ["ui/widget/verticalgroup"] = VerticalGroup,
+    ["ui/widget/verticalspan"] = VerticalSpan,
+    ["ui/widget/widget"] = Widget,
+}
+for k, v in pairs(mods) do package.preload[k] = function() return v end end
+
+-- Load real modules under test.
+local UI = require("mengmeng_ui")
+local QuizScreen = require("mengmeng_quiz_screen")
+local SRS = require("mengmeng_srs")
+local Registry = require("mengmeng_registry")
+local Rewards = require("mengmeng_rewards")
+
+Registry._test_files = { "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
+local all_modules = Registry.load(plugin_path, loadfile)
+
+-- Traverse numeric child slots to collect interactive widgets.
+local function collectWidgets(root)
+    local buttons, cells, texts = {}, {}, {}
+    local seen = {}
+    local function walk(node)
+        if type(node) ~= "table" or seen[node] then return end
+        seen[node] = true
+        if node.ges_events then
+            if node.ges_events.TapButton then buttons[#buttons + 1] = node end
+            if node.ges_events.TapCell then cells[#cells + 1] = node end
+        end
+        if node.text ~= nil and node.getSize ~= nil then
+            texts[#texts + 1] = tostring(node.text)
+        end
+        for i = 1, #node do
+            if type(node[i]) == "table" then walk(node[i]) end
+        end
+        if node.frame and not seen[node.frame] then walk(node.frame) end
+    end
+    walk(root)
+    return buttons, cells, texts
+end
+
+local function tapNode(node)
+    if node.onTapButton then return node:onTapButton() end
+    if node.onTapCell then return node:onTapCell() end
+end
+
+local function makeQuizScreen(qs_list, title)
+    local session = SRS.Session.new{
+        title = title or "smoke",
+        records = {},
+        queue = SRS.buildQueue(qs_list, {}, { mode = "all_unit" }),
+    }
+    local screen = QuizScreen:new{
+        session = session,
+        prefs = {},
+        rewards_state = Rewards.newState(),
+        on_save = function() end,
+        on_close = function() end,
+    }
+    return screen, session
+end
+
+local function run()
+    -- 1. Choice question -> feedback -> tap "继续下一题" advances immediately
+    local choice_qs = {
+        { id = "t:1", kind = "choice", prompt = "1+1=?", options = { "2", "3", "4" }, answer = 1, explain = "1+1=2" },
+        { id = "t:2", kind = "choice", prompt = "2+2=?", options = { "4", "5", "6" }, answer = 1, explain = "2+2=4" },
+        { id = "t:3", kind = "choice", prompt = "3+3=?", options = { "6", "7", "8" }, answer = 1, explain = "3+3=6" },
+    }
+    local screen, session = makeQuizScreen(choice_qs)
+    local buttons, _, _ = collectWidgets(screen)
+    check(#buttons == 3, "3 option buttons rendered, got " .. #buttons)
+    local target_btn
+    for _, b in ipairs(buttons) do if b.title == "2" then target_btn = b end end
+    check(target_btn ~= nil, "correct option button found")
+    tapNode(target_btn)
+    check(screen._feedback ~= nil and screen._feedback.correct == true, "feedback screen shown after answering")
+
+    -- Advance WITHOUT advancing os.clock(); only wall clock advances (real device sleep behavior).
+    fake_now = fake_now + 1.0
+    local _, _, fb_texts = collectWidgets(screen)
+    buttons = collectWidgets(screen)
+    local cont_btn
+    for _, b in ipairs(buttons) do
+        if type(b.title) == "string" and b.title:find("继续下一题") then cont_btn = b end
+    end
+    check(cont_btn ~= nil, "继续下一题 button rendered in tree")
+    -- Ensure footer fits inside screen height budget.
+    check(screen._footer_box and screen._footer_box:getSize().h <= 1448 * 0.25,
+        "footer height reasonable: " .. tostring(screen._footer_box and screen._footer_box:getSize().h))
+    tapNode(cont_btn)
+    check(screen._feedback == nil, "feedback cleared after tapping 继续下一题")
+    check(session:progress().current == 2 and session:current().item.id == "t:2",
+        "advanced to question 2, current=" .. tostring(session:progress().current))
+
+    -- Even an immediate tap after another 0.2s must advance (regression for 0.25s CPU-clock lock).
+    fake_now = fake_now + 0.3
+    local btns2 = collectWidgets(screen)
+    for _, b in ipairs(btns2) do if b.title == "4" then tapNode(b) end end
+    check(screen._feedback ~= nil, "second question answered")
+    fake_now = fake_now + 0.2
+    local btns3 = collectWidgets(screen)
+    local cont2
+    for _, b in ipairs(btns3) do if type(b.title) == "string" and b.title:find("继续下一题") then cont2 = b end end
+    tapNode(cont2)
+    check(session:progress().current == 3, "advanced to question 3")
+    print("[PASS] UI-1. Choice -> feedback -> 继续下一题 tap chain works (wall-clock debounce)")
+
+    -- 2. Every game level: render without error, spot shows face-up labels, can be completed by tapping.
+    local game_mod
+    for _, m in ipairs(all_modules) do if m.id == "game" then game_mod = m end end
+    check(game_mod ~= nil, "game module exists")
+    local total_games = 0
+    for _, u in ipairs(game_mod.units) do
+        local uqs = Registry.getUnitQuestions(game_mod, u.id)
+        for _, q in ipairs(uqs) do
+            total_games = total_games + 1
+            fake_now = fake_now + 10
+            scheduled_tasks = {}
+            local gs, gsess = makeQuizScreen({ q }, u.title)
+            local kind = q.game.kind
+            local _, cells = collectWidgets(gs)
+            check(#cells >= 4, "game cells rendered for " .. q.id)
+            if kind == "spot" then
+                for _, c in ipairs(cells) do
+                    local _, _, texts = collectWidgets(c)
+                    local joined = table.concat(texts, "|")
+                    check(not joined:find("?", 1, true), "spot cell is face-up, not '?': " .. tostring(joined))
+                end
+                -- Tap matching cells until feedback.
+                local guard = 0
+                while not gs._feedback and guard < 30 do
+                    guard = guard + 1
+                    fake_now = fake_now + 1
+                    local _, cur_cells = collectWidgets(gs)
+                    local tapped = false
+                    for _, c in ipairs(cur_cells) do
+                        local is_t = false
+                        for _, t in ipairs(q.game.targets or {}) do if tostring(t) == tostring(c.label) then is_t = true end end
+                        if is_t and c.state ~= "matched" then
+                            tapNode(c)
+                            tapped = true
+                            break
+                        end
+                    end
+                    check(tapped or gs._feedback, "found target cell to tap in " .. q.id)
+                end
+                check(gs._feedback and gs._feedback.correct == true, "spot game completed: " .. q.id)
+            elseif kind == "sum10" then
+                local target_sum = q.game.target_sum or 10
+                local guard = 0
+                while not gs._feedback and guard < 30 do
+                    guard = guard + 1
+                    local st = gs._game_state
+                    -- find two non-cleared numbers that sum to target
+                    local pick_a, pick_b
+                    for i = 1, #(st.cells or {}) do
+                        for j = i + 1, #(st.cells or {}) do
+                            if not st.cleared[i] and not st.cleared[j] and not st.sel[i] and not st.sel[j] then
+                                if (tonumber(st.cells[i]) + tonumber(st.cells[j])) == target_sum then
+                                    pick_a, pick_b = i, j
+                                    break
+                                end
+                            end
+                        end
+                        if pick_a then break end
+                    end
+                    check(pick_a and pick_b, "sum pair exists in " .. q.id)
+                    fake_now = fake_now + 1
+                    local _, cur_cells = collectWidgets(gs)
+                    tapNode(cur_cells[pick_a])
+                    fake_now = fake_now + 1
+                    _, cur_cells = collectWidgets(gs)
+                    -- after first tap rebuild happens so re-collect by index in same layout order
+                    if cur_cells[pick_b] then tapNode(cur_cells[pick_b]) end
+                end
+                check(gs._feedback and gs._feedback.correct == true, "sum game completed: " .. q.id)
+            elseif kind == "match" then
+                -- Test mismatch lock & recovery first: flip two non-matching cards.
+                local st = gs._game_state
+                local idx1, idx2
+                for i = 1, #st.cells do
+                    for j = i + 1, #st.cells do
+                        if st.cells[i].pair ~= st.cells[j].pair and not idx1 then idx1, idx2 = i, j end
+                    end
+                end
+                fake_now = fake_now + 1
+                local _, mcells = collectWidgets(gs)
+                tapNode(mcells[idx1])
+                fake_now = fake_now + 1
+                _, mcells = collectWidgets(gs)
+                tapNode(mcells[idx2])
+                check(gs._game_state.lock == true and #gs._game_state.flips == 2, "mismatch locks board briefly")
+                -- Run scheduled close timer.
+                for _, fn in ipairs(scheduled_tasks) do fn() end
+                scheduled_tasks = {}
+                check(gs._game_state.lock == false and #gs._game_state.flips == 0, "cards flip back after timer, not locked forever")
+                -- Now solve all pairs by matching pair id.
+                local guard = 0
+                while not gs._feedback and guard < 50 do
+                    guard = guard + 1
+                    local st2 = gs._game_state
+                    local a, b
+                    for i = 1, #st2.cells do
+                        local pi = st2.cells[i].pair
+                        if not st2.matched[pi] and not st2.flips[i] then
+                            for j = i + 1, #st2.cells do
+                                if st2.cells[j].pair == pi and not st2.matched[pi] then a, b = i, j break end
+                            end
+                        end
+                        if a then break end
+                    end
+                    check(a and b, "unmatched pair remains in " .. q.id)
+                    fake_now = fake_now + 1
+                    local _, cc = collectWidgets(gs)
+                    tapNode(cc[a])
+                    fake_now = fake_now + 1
+                    _, cc = collectWidgets(gs)
+                    -- cc indices match cell grid order 1..n
+                    for _, node in ipairs(cc) do
+                        -- tap by matching position in layout; easier: tap the b-th cell
+                    end
+                    tapNode(cc[b])
+                end
+                check(gs._feedback and gs._feedback.correct == true, "match game completed: " .. q.id)
+            end
+            -- Continue button after game feedback.
+            fake_now = fake_now + 1
+            local gbtns = collectWidgets(gs)
+            local gc
+            for _, b in ipairs(gbtns) do if type(b.title) == "string" and (b.title:find("继续") or b.title:find("完成啦")) then gc = b end end
+            check(gc ~= nil, "continue button present after game " .. q.id)
+            tapNode(gc)
+        end
+    end
+    print("[PASS] UI-2. All " .. total_games .. " game levels render face-up / flip and can be completed by taps")
+
+    -- 3. Flashcard flow works with feedback screen too.
+    local fq = { { id = "f:1", kind = "flashcard", prompt = "日", hint = "日出", explain = "日" },
+                 { id = "f:2", kind = "flashcard", prompt = "月", hint = "月亮", explain = "月" } }
+    local fs = makeQuizScreen(fq)
+    local fbtns = collectWidgets(fs)
+    for _, b in ipairs(fbtns) do if b.title and b.title:find("认识") then tapNode(b) end end
+    check(fs._feedback ~= nil, "flashcard feedback shown")
+    fake_now = fake_now + 1
+    local fbtns2 = collectWidgets(fs)
+    for _, b in ipairs(fbtns2) do if b.title and b.title:find("继续") then tapNode(b) end end
+    check(fs.session:progress().current == 2, "flashcard advanced")
+    print("[PASS] UI-3. Flashcard feedback flow verified")
+
+    print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))
+end
+
+run()

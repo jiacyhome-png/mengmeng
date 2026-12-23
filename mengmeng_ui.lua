@@ -20,6 +20,16 @@ local Screen = Device.screen
 
 local UI = {}
 
+-- Wall-clock seconds. os.clock() measures CPU time (barely advances while an
+-- e-ink device sleeps), which caused debounce windows to eat user taps.
+local ok_time, KOTime = pcall(require, "time")
+function UI.nowSec()
+    if ok_time and type(KOTime) == "table" and type(KOTime.now) == "function" then
+        return KOTime.now()
+    end
+    return os.clock()
+end
+
 function UI.getCjkFont(preferred)
     if preferred and preferred ~= "" and Font:getFace(preferred, 24) then
         return preferred
@@ -129,7 +139,7 @@ local BigButton = InputContainer:extend{
     font_name = "cfont",
     background = Blitbuffer.COLOR_WHITE,
     bold = false,
-    tap_debounce_ms = 220,
+    tap_debounce_ms = 140,
     callback = nil,
 }
 
@@ -226,8 +236,8 @@ function BigButton:init()
 end
 
 function BigButton:onTapButton()
-    local now = os.clock()
-    if (now - (self._last_tap or 0)) * 1000 < (self.tap_debounce_ms or 220) then
+    local now = UI.nowSec()
+    if (now - (self._last_tap or 0)) * 1000 < (self.tap_debounce_ms or 140) then
         return true
     end
     self._last_tap = now

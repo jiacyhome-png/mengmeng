@@ -1,9 +1,10 @@
 -- Universal practice screen for mengmeng.koplugin.
 -- Renders any Question from the uniform contract:
 --   kind = "flashcard" | "choice" | "flip" | "game"
--- with Ebbinghaus SRS integration, undo, feedback and completion summary.
+-- with Ebbinghaus SRS integration, undo, cheerful feedback and interactive games.
 
 local Blitbuffer = require("ffi/blitbuffer")
+local BottomContainer = require("ui/widget/container/bottomcontainer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
@@ -24,7 +25,8 @@ local UI = require("mengmeng_ui")
 local Rewards = require("mengmeng_rewards")
 local Screen = Device.screen
 
-local TAP_DEBOUNCE = 0.25 -- seconds
+local TAP_DEBOUNCE = 0.15       -- wall-clock seconds
+local ADVANCE_DEBOUNCE = 0.12   -- continue button reacts promptly on e-ink
 local FULL_REFRESH_EVERY = 10
 
 local QuizScreen = InputContainer:extend{
@@ -38,12 +40,13 @@ local QuizScreen = InputContainer:extend{
     on_open_frontlight = nil,
 }
 
--- A single selectable cell inside an interactive game grid.
+-- A single cell inside an interactive game grid.
+-- "hidden" = face-down card back ("?"); "open" / "shown" / "matched" show label.
 local GameCell = InputContainer:extend{
     width = 120,
     height = 100,
     label = "",
-    state = "hidden", -- hidden | shown | matched | wrong
+    state = "open", -- hidden | open | shown | matched | wrong
     font_name = "cfont",
     on_tap = nil,
 }
@@ -53,16 +56,20 @@ function GameCell:init()
     if self.state == "matched" then
         bg, fg = Blitbuffer.COLOR_GRAY_E, Blitbuffer.COLOR_GRAY_3
     elseif self.state == "shown" then
-        bg = Blitbuffer.COLOR_GRAY_E
+        bg = Blitbuffer.COLOR_GRAY_D
     elseif self.state == "wrong" then
         bg = Blitbuffer.COLOR_GRAY_D
+    elseif self.state == "open" then
+        bg = Blitbuffer.COLOR_WHITE
     end
     local border = math.max(2, Screen:scaleBySize(2))
+    local shown_text = (self.state == "hidden") and "?" or tostring(self.label)
     local label_w = UI.makeFittedText(
-        self.state == "hidden" and "?" or self.label,
+        shown_text,
         self.font_name,
-        math.floor(Screen:scaleBySize(28)),
-        self.width - 16, self.height - 16,
+        math.floor(Screen:scaleBySize(30)),
+        self.width - border * 2 - 8,
+        self.height - border * 2 - 8,
         { bold = true, fgcolor = fg }
     )
     self.frame = FrameContainer:new{
@@ -85,7 +92,7 @@ function GameCell:init()
 end
 
 function GameCell:onTapCell()
-    if self.state == "matched" or self.state == "shown" then return true end
+    if self.state == "matched" then return true end
     if self.on_tap then self.on_tap() end
     return true
 end
@@ -96,9 +103,11 @@ function QuizScreen:init()
     self.font_name = UI.getCjkFont(self.prefs and self.prefs.font_name)
     self.rewards_state = self.rewards_state or Rewards.newState()
     self._last_action = 0
+    self._last_advance = 0
     self._flipped = false
     self._feedback = nil
     self._game_state = nil
+    self._closed = false
     if Device:hasKeys() then
         self.key_events = { Close = { { Device.input.group.Back } } }
     end
@@ -124,9 +133,9 @@ function QuizScreen:currentQuestion()
     return card and card.item or nil
 end
 
-function QuizScreen:debounceOk()
-    local now = os.clock()
-    if now - self._last_action < TAP_DEBOUNCE then return false end
+function QuizScreen:debounceOk(min_gap)
+    local now = UI.nowSec()
+    if now - (self._last_action or 0) < (min_gap or TAP_DEBOUNCE) then return false end
     self._last_action = now
     return true
 end
@@ -137,9 +146,11 @@ local function resetTransient(self)
     self._game_state = nil
 end
 
--- Show a cheerful feedback screen first, then commit the SRS answer on "继续".
-function QuizScreen:submitAnswer(is_known)
-    if not self:debounceOk() then return end
+-- Show cheerful feedback first; SRS answer is committed on "继续下一题".
+function QuizScreen:submitAnswer(is_known, chosen_text, right_text)
+    if self._feedback then return end -- already showing feedback; also prevents double submit
+    -- Debounce lives at button/cell entry points, never re-checked here (avoids self-lock on game finish).
+    self._last_action = UI.nowSec()
     local q = self:currentQuestion()
     if not q then return end
     local reward = Rewards.recordAnswer(self.rewards_state, is_known == true)
@@ -150,28 +161,39 @@ function QuizScreen:submitAnswer(is_known)
         reward = reward,
         explain = q.explain or "",
         prompt = q.prompt,
+        chosen = chosen_text,
+        right_text = right_text,
+        is_last = false,
     }
     self:rebuild(false)
 end
 
 function QuizScreen:advance()
-    if not self:debounceOk() then return end
+    local now = UI.nowSec()
+    if now - (self._last_advance or 0) < ADVANCE_DEBOUNCE then return end
+    self._last_advance = now
+    self._last_action = now -- consume tap budget so next card never eats taps
     local fb = self._feedback
     if not fb then return end
-    local res = self.session:answer(fb.correct)
+    self.session:answer(fb.correct)
     if self.on_save then self.on_save() end
-    self._feedback = nil
     resetTransient(self)
     if self.session:isFinished() then
         self:showSummary()
     else
         self:rebuild(false)
     end
-    return res
+    return true
 end
 
 function QuizScreen:undo()
     if not self:debounceOk() then return end
+    if self._feedback then
+        -- Feedback not committed yet: return to the question to try again.
+        resetTransient(self)
+        self:rebuild(false)
+        return
+    end
     if self.session:undo() then
         if self.on_save then self.on_save() end
         resetTransient(self)
@@ -209,6 +231,7 @@ function QuizScreen:showSummary()
 end
 
 function QuizScreen:onClose()
+    self._closed = true
     if self._summary_dialog then
         UIManager:close(self._summary_dialog)
         self._summary_dialog = nil
@@ -219,6 +242,7 @@ function QuizScreen:onClose()
 end
 
 function QuizScreen:onCloseWidget()
+    self._closed = true
     if self[1] then self[1]:free(); self[1] = nil end
     UIManager:setDirty(nil, "ui")
 end
@@ -253,27 +277,28 @@ function QuizScreen:renderFlashcard(q, max_w, max_h)
             math.floor(Screen:scaleBySize(24)), max_w, math.floor(max_h * 0.16),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
-    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+    return content
 end
 
 function QuizScreen:renderChoice(q, max_w, max_h)
     local content = VerticalGroup:new{ align = "center" }
     content[#content + 1] = UI.makeFittedText(q.prompt, self.font_name,
-        math.floor(Screen:scaleBySize(54)), max_w, math.floor(max_h * 0.36),
+        math.floor(Screen:scaleBySize(50)), max_w, math.floor(max_h * 0.34),
         { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
     if q.hint and q.hint ~= "" then
-        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(10) }
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(8) }
         content[#content + 1] = UI.makeFittedText(q.hint, "cfont",
             math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.12),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
-    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(24) }
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(20) }
     local opts = q.options or {}
     local cols = (#opts >= 3) and 2 or #opts
-    local rows = math.ceil(#opts / cols)
+    local rows = math.max(1, math.ceil(#opts / cols))
     local gap = math.floor(Screen:scaleBySize(14))
     local btn_w = math.floor((max_w - gap * (cols - 1)) / cols)
-    local btn_h = math.min(math.floor((max_h * 0.52 - gap * (rows - 1)) / rows), math.floor(Screen:scaleBySize(130)))
+    local btn_h = math.max(math.floor(Screen:scaleBySize(72)),
+        math.min(math.floor((max_h * 0.48 - gap * (rows - 1)) / rows), math.floor(Screen:scaleBySize(130))))
     for r = 0, rows - 1 do
         local row = HorizontalGroup:new{ align = "center" }
         for c = 0, cols - 1 do
@@ -289,11 +314,7 @@ function QuizScreen:renderChoice(q, max_w, max_h)
                     background = Blitbuffer.COLOR_WHITE,
                     callback = function()
                         local correct = (choice_idx == q.answer)
-                        self._feedback = correct
-                            and ("答对啦！" .. (q.explain or ""))
-                            or ("再想想～正确答案是：" .. tostring(opts[q.answer] or "") ..
-                                (q.explain and ("\n" .. q.explain) or ""))
-                        self:submitAnswer(correct)
+                        self:submitAnswer(correct, tostring(opts[choice_idx]), tostring(opts[q.answer] or ""))
                     end,
                 }
             else
@@ -304,12 +325,12 @@ function QuizScreen:renderChoice(q, max_w, max_h)
         content[#content + 1] = row
         if r < rows - 1 then content[#content + 1] = VerticalSpan:new{ width = gap } end
     end
-    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+    return content
 end
 
 function QuizScreen:renderFlip(q, max_w, max_h)
+    local content = VerticalGroup:new{ align = "center" }
     if not self._flipped then
-        local content = VerticalGroup:new{ align = "center" }
         content[#content + 1] = UI.makeFittedText(q.prompt, self.font_name,
             math.floor(Screen:scaleBySize(44)), max_w, math.floor(max_h * 0.34),
             { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
@@ -331,9 +352,8 @@ function QuizScreen:renderFlip(q, max_w, max_h)
                 self:rebuild(false)
             end,
         }
-        return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+        return content
     end
-    local content = VerticalGroup:new{ align = "center" }
     content[#content + 1] = UI.makeFittedText(q.answer_text or q.prompt, self.font_name,
         math.floor(Screen:scaleBySize(60)), max_w, math.floor(max_h * 0.42),
         { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
@@ -343,16 +363,16 @@ function QuizScreen:renderFlip(q, max_w, max_h)
             math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.18),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
-    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+    return content
 end
 
--- Interactive games: spot-the-target, memory match, and sum-to-target.
+-- Interactive games: spot-the-target (single or multi), memory match, sum-to-target.
 function QuizScreen:renderGame(q, max_w, max_h)
     local g = q.game or {}
     local kind = g.kind or "spot"
     local st = self._game_state
-    if not st then
-        st = { flips = {}, matched = {}, wrong = 0, done = false }
+    if not st or st._kind ~= kind then
+        st = { _kind = kind, flips = {}, matched = {}, picked = {}, cleared = {}, sel = {}, wrong = 0, done = false, lock = false }
         if kind == "match" then
             local pairs = g.pairs or {}
             local deck = {}
@@ -369,50 +389,72 @@ function QuizScreen:renderGame(q, max_w, max_h)
         elseif kind == "sum10" then
             st.cells = {}
             for i, v in ipairs(g.cells or {}) do st.cells[i] = tostring(v) end
-            st.picked = {}
             st.total_pairs = math.floor(#st.cells / 2)
         else
-            st.cells = g.cells or {}
-            st.total_pairs = 1
+            st.cells = {}
+            for i, v in ipairs(g.cells or {}) do st.cells[i] = tostring(v) end
+            st.targets = {}
+            local target_set = {}
+            for _, t in ipairs(g.targets or {}) do
+                local ts = tostring(t)
+                st.targets[#st.targets + 1] = ts
+                target_set[ts] = true
+            end
+            local target_count = 0
+            for i = 1, #st.cells do if target_set[st.cells[i]] then target_count = target_count + 1 end end
+            st.total_pairs = math.max(1, target_count)
         end
         self._game_state = st
     end
 
     local content = VerticalGroup:new{ align = "center" }
-    content[#content + 1] = UI.makeFittedText(q.prompt, self.font_name,
-        math.floor(Screen:scaleBySize(30)), max_w, math.floor(max_h * 0.14),
+    local cells = st.cells or {}
+    local prompt_text = q.prompt
+    if kind == "spot" and (st.total_pairs or 1) > 1 then
+        local found = 0
+        for idx = 1, #cells do if st.picked[idx] then found = found + 1 end end
+        prompt_text = string.format("%s（已找到 %d/%d）", q.prompt, math.min(found, st.total_pairs), st.total_pairs)
+    end
+    content[#content + 1] = UI.makeFittedText(prompt_text, self.font_name,
+        math.floor(Screen:scaleBySize(30)), max_w, math.floor(max_h * 0.15),
         { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
-    if q.hint and q.hint ~= "" then
-        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(8) }
-        content[#content + 1] = UI.makeFittedText(q.hint, "cfont",
-            math.floor(Screen:scaleBySize(18)), max_w, math.floor(max_h * 0.08),
+    local hint_text = q.hint or ""
+    if st.wrong and st.wrong > 0 then
+        hint_text = hint_text .. string.format("   （失误 %d/%d）", st.wrong, g.max_wrong or 3)
+    end
+    if hint_text ~= "" then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(6) }
+        content[#content + 1] = UI.makeFittedText(hint_text, "cfont",
+            math.floor(Screen:scaleBySize(18)), max_w, math.floor(max_h * 0.10),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
-    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(18) }
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
 
-    local cells = st.cells or {}
-    local n = #cells
+    local n = math.max(1, #cells)
     local cols = (n <= 4) and 2 or ((n <= 9) and 3 or 4)
     local rows = math.max(1, math.ceil(n / cols))
     local gap = math.floor(Screen:scaleBySize(10))
     local cell_w = math.floor((max_w - gap * (cols - 1)) / cols)
-    local cell_h = math.min(
-        math.floor((max_h * 0.68 - gap * (rows - 1)) / rows),
-        math.floor(Screen:scaleBySize(105))
-    )
-    cell_h = math.max(cell_h, math.floor(Screen:scaleBySize(64)))
+    local avail_h = math.floor(max_h * 0.62)
+    local cell_h = math.floor((avail_h - gap * (rows - 1)) / rows)
+    cell_h = math.max(math.floor(Screen:scaleBySize(56)), math.min(cell_h, math.floor(Screen:scaleBySize(110))))
 
     local function finishGame(success)
         if st.done then return end
         st.done = true
+        st.lock = false
         if success then
-            self._feedback = "太棒了，全部完成！"
-            self:submitAnswer(true)
-        elseif st.wrong >= (g.max_wrong or 3) then
-            self._feedback = "没关系，下次再来～"
-            self:submitAnswer(false)
+            self:submitAnswer(true, "全部完成", "完成")
         else
-            self:rebuild(false)
+            self:submitAnswer(false, "差一点点", "再试一次就成功啦")
+        end
+    end
+
+    local function schedule(fn, delay)
+        if UIManager.scheduleIn then
+            UIManager:scheduleIn(delay or 0.8, fn)
+        else
+            fn()
         end
     end
 
@@ -422,18 +464,26 @@ function QuizScreen:renderGame(q, max_w, max_h)
             local idx = r * cols + c + 1
             if cells[idx] then
                 local cell_idx = idx
-                local item = cells[idx]
-                local label = (type(item) == "table") and tostring(item.text) or tostring(item)
-                local pair_id = (type(item) == "table") and item.pair or nil
-                local state = "hidden"
-                if pair_id and st.matched[pair_id] then
-                    state = "matched"
-                elseif kind == "match" and st.flips[cell_idx] then
-                    state = "shown"
-                elseif kind == "sum10" and st.picked[cell_idx] then
-                    state = "shown"
-                elseif kind == "spot" and st.picked[cell_idx] then
-                    state = "shown"
+                local label = tostring(cells[idx].text or cells[idx])
+                if type(cells[idx]) == "table" then label = tostring(cells[idx].text) end
+                local pair_id = (type(cells[idx]) == "table") and cells[idx].pair or nil
+                local state = "open" -- face-up for spot / sum10
+                if kind == "match" then
+                    if pair_id and st.matched[pair_id] then
+                        state = "matched"
+                    elseif st.flips[cell_idx] then
+                        state = "shown"
+                    else
+                        state = "hidden"
+                    end
+                elseif kind == "spot" then
+                    if st.picked[cell_idx] then state = "matched" end
+                elseif kind == "sum10" then
+                    if st.cleared[cell_idx] then
+                        state = "matched"
+                    elseif st.sel[cell_idx] then
+                        state = "shown"
+                    end
                 end
 
                 row[#row + 1] = GameCell:new{
@@ -443,28 +493,39 @@ function QuizScreen:renderGame(q, max_w, max_h)
                     state = state,
                     font_name = self.font_name,
                     on_tap = function()
-                        if not self:debounceOk() or st.done then return end
+                        if self._closed or st.done or st.lock then return end
+                        if not self:debounceOk() then return end
                         if kind == "spot" then
-                            local targets = g.targets or {}
                             local is_hit = false
-                            for _, t in ipairs(targets) do
-                                if tostring(t) == label then is_hit = true; break end
+                            for _, t in ipairs(st.targets or {}) do
+                                if t == label and not st.picked[cell_idx] then is_hit = true; break end
                             end
                             if is_hit then
                                 st.picked[cell_idx] = true
-                                finishGame(true)
+                                local found = 0
+                                for i = 1, #cells do if st.picked[i] then found = found + 1 end end
+                                if found >= (st.total_pairs or 1) then
+                                    finishGame(true)
+                                else
+                                    self:rebuild(false)
+                                end
                             else
                                 st.wrong = st.wrong + 1
-                                finishGame(false)
+                                if st.wrong >= (g.max_wrong or 3) then
+                                    finishGame(false)
+                                else
+                                    self:rebuild(false)
+                                end
                             end
                         elseif kind == "match" then
                             if pair_id and st.matched[pair_id] then return end
+                            for _, f in ipairs(st.flips) do if f == cell_idx then return end end
                             if #st.flips >= 2 then return end
                             st.flips[#st.flips + 1] = cell_idx
                             if #st.flips == 2 then
                                 local a, b = st.flips[1], st.flips[2]
-                                local pa = (type(cells[a]) == "table") and cells[a].pair or nil
-                                local pb = (type(cells[b]) == "table") and cells[b].pair or nil
+                                local pa = cells[a].pair
+                                local pb = cells[b].pair
                                 if pa and pa == pb then
                                     st.matched[pa] = true
                                     st.flips = {}
@@ -477,34 +538,51 @@ function QuizScreen:renderGame(q, max_w, max_h)
                                     end
                                 else
                                     st.wrong = st.wrong + 1
+                                    st.lock = true -- keep both cards visible briefly, then close
                                     self:rebuild(false)
-                                    if st.wrong >= (g.max_wrong or 3) then
-                                        UIManager:nextTick(function() finishGame(false) end)
-                                    end
+                                    schedule(function()
+                                        if self._closed or self._game_state ~= st then return end
+                                        st.flips = {}
+                                        st.lock = false
+                                        if st.wrong >= (g.max_wrong or 4) then
+                                            finishGame(false)
+                                        else
+                                            self:rebuild(false)
+                                        end
+                                    end, 0.8)
                                 end
                             else
                                 self:rebuild(false)
                             end
                         elseif kind == "sum10" then
-                            if st.picked[cell_idx] then return end
-                            st.picked[cell_idx] = true
-                            local picked = {}
-                            for i, v in pairs(st.picked) do
-                                if v then picked[#picked + 1] = tonumber(cells[i]) or 0 end
-                            end
-                            if #picked == 2 then
-                                if (picked[1] + picked[2]) == (g.target_sum or 10) then
-                                    local count = 0
-                                    for _, v in pairs(st.picked) do if v then count = count + 1 end end
-                                    if count >= #cells then
+                            if st.cleared[cell_idx] then return end
+                            if st.sel[cell_idx] then st.sel[cell_idx] = nil; self:rebuild(false); return end
+                            local count_sel = 0
+                            for _ in pairs(st.sel) do count_sel = count_sel + 1 end
+                            if count_sel >= 2 then return end
+                            st.sel[cell_idx] = true
+                            count_sel = count_sel + 1
+                            if count_sel == 2 then
+                                local nums = {}
+                                for i, v in pairs(st.sel) do if v then nums[#nums + 1] = tonumber(cells[i]) or 0 end end
+                                if (nums[1] + nums[2]) == (g.target_sum or 10) then
+                                    for i in pairs(st.sel) do st.cleared[i] = true end
+                                    st.sel = {}
+                                    local cleared_count = 0
+                                    for i = 1, #cells do if st.cleared[i] then cleared_count = cleared_count + 1 end end
+                                    if cleared_count >= #cells then
                                         finishGame(true)
                                     else
-                                        st.picked = {}
                                         self:rebuild(false)
                                     end
                                 else
+                                    st.sel = {}
                                     st.wrong = st.wrong + 1
-                                    finishGame(false)
+                                    if st.wrong >= (g.max_wrong or 3) then
+                                        finishGame(false)
+                                    else
+                                        self:rebuild(false)
+                                    end
                                 end
                             else
                                 self:rebuild(false)
@@ -521,58 +599,49 @@ function QuizScreen:renderGame(q, max_w, max_h)
         if r < rows - 1 then content[#content + 1] = VerticalSpan:new{ width = gap } end
     end
 
-    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+    return content
 end
 
+-- Text-only feedback body; the big "继续下一题" button lives in the pinned footer.
 function QuizScreen:renderFeedback(max_w, max_h)
     local fb = self._feedback
     local r = fb.reward
     local content = VerticalGroup:new{ align = "center" }
     local head = fb.correct
         and (r.stars_gained > 1 and "★★ 太厉害了！" or "★ 答对啦！")
-        or "☆ 再试一次"
+        or "☆ 差一点点，记住它！"
     content[#content + 1] = UI.makeFittedText(
         head, self.font_name,
-        math.floor(Screen:scaleBySize(52)), max_w, math.floor(max_h * 0.20),
+        math.floor(Screen:scaleBySize(46)), max_w, math.floor(max_h * 0.18),
         { bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
     )
-    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(18) }
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(12) }
     content[#content + 1] = UI.makeFittedText(
         r.message, "cfont",
-        math.floor(Screen:scaleBySize(26)), max_w, math.floor(max_h * 0.18),
+        math.floor(Screen:scaleBySize(24)), max_w, math.floor(max_h * 0.18),
         { fgcolor = Blitbuffer.COLOR_BLACK }
     )
-    if fb.correct and r.stars_gained > 0 then
-        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(10) }
-        content[#content + 1] = UI.makeFittedText(
-            string.format("获得 %d 颗小星星 · 连对 %d 题", r.stars_gained, r.combo),
-            "cfont", math.floor(Screen:scaleBySize(22)), max_w, math.floor(max_h * 0.10),
-            { bold = true, fgcolor = Blitbuffer.COLOR_DARK_GRAY }
-        )
+    local star_line = string.format("累计 %d 颗小星星 · %s", r.stars or 0, r.title or "")
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(10) }
+    content[#content + 1] = UI.makeFittedText(
+        star_line, "cfont", math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.12),
+        { bold = true, fgcolor = Blitbuffer.COLOR_DARK_GRAY }
+    )
+    local detail
+    if fb.chosen and fb.right_text and fb.chosen ~= fb.right_text and not fb.correct then
+        detail = "正确答案：" .. fb.right_text
+    elseif fb.explain and fb.explain ~= "" then
+        detail = fb.explain
     end
-    if fb.explain and fb.explain ~= "" then
-        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
+    if detail and detail ~= "" then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(12) }
         content[#content + 1] = UI.makeFittedText(
-            fb.explain, "cfont",
-            math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.12),
+            detail, "cfont",
+            math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.22),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 }
         )
     end
-    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
-    content[#content + 1] = UI.makeFittedText(
-        string.format("累计 %d 颗星 · %s", r.stars, r.title),
-        "cfont", math.floor(Screen:scaleBySize(18)), max_w, math.floor(max_h * 0.08),
-        { fgcolor = Blitbuffer.COLOR_DARK_GRAY }
-    )
-    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(22) }
-    content[#content + 1] = UI.BigButton:new{
-        width = math.min(max_w, math.floor(Screen:scaleBySize(300))),
-        height = math.floor(Screen:scaleBySize(90)),
-        title = "继续下一题",
-        bold = true,
-        callback = function() self:advance() end,
-    }
-    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+    return content
 end
 
 function QuizScreen:rebuild(skip_dirty)
@@ -593,15 +662,20 @@ function QuizScreen:rebuild(skip_dirty)
         show_parent = self,
         title = title,
         subtitle = string.format("第 %d / %d 题%s", prog.current, prog.total,
-            is_retry and " · 再认一次" or ""),
+            is_retry and " · 再试一次" or ""),
         left_icon = "appbar.menu",
         left_icon_tap_callback = function() self:undo() end,
         close_callback = function() self:onClose() end,
     }
 
-    local body_h = math.max(240, H - title_bar:getHeight() - math.floor(Screen:scaleBySize(165)))
-    local margin = math.floor(W * 0.06)
+    local sc = function(v) return math.floor(Screen:scaleBySize(v)) end
+    local tb_h = title_bar:getHeight()
+    local track_h = sc(10)
+    local top_gap = sc(10)
+    local body_h = math.max(200, H - tb_h - track_h - top_gap - sc(125))
+    local margin = math.floor(W * 0.05)
     local max_w = W - margin * 2
+
     local body
     if self._feedback then
         body = self:renderFeedback(max_w, body_h)
@@ -616,48 +690,71 @@ function QuizScreen:rebuild(skip_dirty)
             body = self:renderFlashcard(q, max_w, body_h)
         end
     else
-        body = CenterContainer:new{
-            dimen = Geom:new{ w = max_w, h = body_h },
-            TextWidget:new{ text = "本轮已完成！", face = Font:getFace(self.font_name, 30) },
+        body = VerticalGroup:new{
+            align = "center",
+            UI.makeFittedText("本轮已完成！", self.font_name, 40, max_w, body_h, { bold = true }),
         }
     end
 
     local track = UI.ProgressTrack:new{
         width = max_w,
-        height = math.floor(Screen:scaleBySize(10)),
+        height = track_h,
         ratio = (prog.total > 0) and (prog.current / prog.total) or 0,
     }
 
+    -- Body is wrapped in a fixed-height CenterContainer so footer never gets pushed off-screen.
+    local body_box = CenterContainer:new{
+        dimen = Geom:new{ w = max_w, h = body_h },
+        body,
+    }
+    local main_col = VerticalGroup:new{
+        align = "center",
+        title_bar,
+        VerticalSpan:new{ width = top_gap },
+        track,
+        body_box,
+    }
+
     local footer
+    local bh = math.min(sc(96), sc(105))
+    local gap = sc(16)
     if self._feedback then
-        footer = TextWidget:new{ text = " ", face = Font:getFace("xx_smallinfofont", 15) }
+        local next_title = self.session:isFinished() and "完成啦 · 看成绩" or "继续下一题 →"
+        local btn = UI.BigButton:new{
+            width = math.min(max_w, math.floor(W * 0.82)),
+            height = bh,
+            title = next_title,
+            bold = true,
+            callback = function() self:advance() end,
+        }
+        self._continue_btn = btn
+        footer = btn
     elseif q and q.kind == "flashcard" then
-        local gap = math.floor(Screen:scaleBySize(16))
         local bw = math.floor((max_w - gap) / 2)
-        local bh = math.floor(Screen:scaleBySize(96))
-        local yes = UI.BigButton:new{
-            width = bw, height = bh, title = "✓ 认识 / 会了", bold = true,
-            callback = function() self:submitAnswer(true) end,
-        }
-        local no = UI.BigButton:new{
-            width = bw, height = bh, title = "✕ 不认识 / 不会", bold = true,
-            background = Blitbuffer.COLOR_GRAY_E,
-            callback = function() self:submitAnswer(false) end,
-        }
-        footer = HorizontalGroup:new{ align = "center", yes, HorizontalSpan:new{ width = gap }, no }
-    elseif q and q.kind == "flip" and self._flipped then
-        local gap = math.floor(Screen:scaleBySize(16))
-        local bw = math.floor((max_w - gap) / 2)
-        local bh = math.floor(Screen:scaleBySize(96))
         footer = HorizontalGroup:new{
             align = "center",
             UI.BigButton:new{
-                width = bw, height = bh, title = "✓ 写对了", bold = true,
+                width = bw, height = bh, title = "✓ 认识 / 会了", bold = true,
                 callback = function() self:submitAnswer(true) end,
             },
             HorizontalSpan:new{ width = gap },
             UI.BigButton:new{
-                width = bw, height = bh, title = "✕ 没写对", bold = true,
+                width = bw, height = bh, title = "✕ 不认识 / 不会", bold = true,
+                background = Blitbuffer.COLOR_GRAY_E,
+                callback = function() self:submitAnswer(false) end,
+            },
+        }
+    elseif q and q.kind == "flip" and self._flipped then
+        local bw = math.floor((max_w - gap) / 2)
+        footer = HorizontalGroup:new{
+            align = "center",
+            UI.BigButton:new{
+                width = bw, height = bh, title = "✓ 答对了", bold = true,
+                callback = function() self:submitAnswer(true) end,
+            },
+            HorizontalSpan:new{ width = gap },
+            UI.BigButton:new{
+                width = bw, height = bh, title = "✕ 没答对", bold = true,
                 background = Blitbuffer.COLOR_GRAY_E,
                 callback = function() self:submitAnswer(false) end,
             },
@@ -671,18 +768,26 @@ function QuizScreen:rebuild(skip_dirty)
         }
     end
 
+    local footer_pad = FrameContainer:new{
+        bordersize = 0, padding = 0, margin = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        width = W,
+        height = footer:getSize().h + sc(20),
+        CenterContainer:new{ dimen = Geom:new{ w = W, h = footer:getSize().h }, footer },
+    }
+    self._footer_box = footer_pad
+
     self[1] = FrameContainer:new{
         bordersize = 0, padding = 0, margin = 0,
         background = Blitbuffer.COLOR_WHITE,
         width = W, height = H,
-        VerticalGroup:new{
-            align = "center",
-            title_bar,
-            VerticalSpan:new{ width = Screen:scaleBySize(10) },
-            track,
-            body,
-            VerticalSpan:new{ width = Screen:scaleBySize(12) },
-            footer,
+        OverlapGroup:new{
+            dimen = Geom:new{ w = W, h = H },
+            main_col,
+            BottomContainer:new{
+                dimen = Geom:new{ w = W, h = H },
+                footer_pad,
+            },
         },
     }
 

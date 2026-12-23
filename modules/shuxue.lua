@@ -267,6 +267,30 @@ local function makeClockQuestions()
     return qs
 end
 
+local function makeMulIntroQuestions()
+    local qs = {}
+    local n = 0
+    for a = 2, 5 do
+        for b = 2, 5 do
+            local val = a * b
+            local opts, ans = makeNumericOptions(val, math.max(2, val - 3), val + 4, a * 10 + b)
+            n = n + 1
+            local plus_terms = {}
+            for _ = 1, b do plus_terms[#plus_terms + 1] = tostring(a) end
+            qs[#qs + 1] = {
+                id = string.format("shuxue:mul:%dx%d", a, b),
+                kind = "choice",
+                prompt = string.format("%d × %d = ？", a, b),
+                hint = string.format("%d 个 %d 相加是多少？", b, a),
+                options = opts,
+                answer = ans,
+                explain = string.format("%d × %d = %s = %d", a, b, table.concat(plus_terms, " + "), val),
+            }
+        end
+    end
+    return qs
+end
+
 local UNITS = {
     { id = "add", title = "第1关 · 加法糖果屋", build = makeAddQuestions },
     { id = "sub", title = "第2关 · 减法小超市", build = makeSubQuestions },
@@ -277,6 +301,7 @@ local UNITS = {
     { id = "sub20", title = "第7关 · 20以内减法", build = makeSub20Questions },
     { id = "pattern", title = "第8关 · 图形找规律", build = makePatternQuestions },
     { id = "clock", title = "第9关 · 认识时钟", build = makeClockQuestions },
+    { id = "mul", title = "第10关 · 乘法小启蒙", build = makeMulIntroQuestions },
 }
 
 return {

@@ -263,7 +263,9 @@ function MengmengPlugin:buildUnitMenuItems(mod)
         local u_stats = SRS.computeStats(u_qs, recs, now)
         items[#items + 1] = {
             text = unit.title,
-            mandatory = formatUnitMandatory(u_stats),
+            mandatory = (mod.id == "game")
+                and string.format("共 %d 局 · 随时可玩", #u_qs)
+                or formatUnitMandatory(u_stats),
             callback = function() self:onUnitTap(mod, unit.id) end,
             hold_callback = function() self:showUnitActionsDialog(mod, unit.id) end,
         }
@@ -399,7 +401,9 @@ function MengmengPlugin:onUnitTap(mod, unit_id)
     local unit = Registry.getUnit(mod, unit_id)
     if not unit then return end
     local qs = self:getUnitQuestions(mod, unit_id)
-    if not self:launchSession(mod, mod.name .. " · " .. unit.title, qs, "unit", qs) then
+    -- Games are for free replay: never lock a level behind "今日已完成".
+    local queue_mode = (mod.id == "game") and "all_unit" or "unit"
+    if not self:launchSession(mod, mod.name .. " · " .. unit.title, qs, queue_mode, qs) then
         self:showUnitDoneDialog(mod, unit_id)
     end
 end
