@@ -21,6 +21,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local UI = require("mengmeng_ui")
+local Rewards = require("mengmeng_rewards")
 local Screen = Device.screen
 
 local TAP_DEBOUNCE = 0.25 -- seconds
@@ -29,6 +30,8 @@ local FULL_REFRESH_EVERY = 10
 local QuizScreen = InputContainer:extend{
     session = nil,
     prefs = nil,
+    rewards_state = nil,
+    on_rewards_change = nil,
     on_save = nil,
     on_close = nil,
     on_retry_missed = nil,
@@ -91,6 +94,7 @@ function QuizScreen:init()
     self.covers_fullscreen = true
     self.stop_events_propagation = true
     self.font_name = UI.getCjkFont(self.prefs and self.prefs.font_name)
+    self.rewards_state = self.rewards_state or Rewards.newState()
     self._last_action = 0
     self._flipped = false
     self._feedback = nil
@@ -133,12 +137,30 @@ local function resetTransient(self)
     self._game_state = nil
 end
 
+-- Show a cheerful feedback screen first, then commit the SRS answer on "继续".
 function QuizScreen:submitAnswer(is_known)
     if not self:debounceOk() then return end
     local q = self:currentQuestion()
     if not q then return end
-    local res = self.session:answer(is_known)
+    local reward = Rewards.recordAnswer(self.rewards_state, is_known == true)
+    if self.on_rewards_change then self.on_rewards_change(self.rewards_state) end
+    resetTransient(self)
+    self._feedback = {
+        correct = (is_known == true),
+        reward = reward,
+        explain = q.explain or "",
+        prompt = q.prompt,
+    }
+    self:rebuild(false)
+end
+
+function QuizScreen:advance()
+    if not self:debounceOk() then return end
+    local fb = self._feedback
+    if not fb then return end
+    local res = self.session:answer(fb.correct)
     if self.on_save then self.on_save() end
+    self._feedback = nil
     resetTransient(self)
     if self.session:isFinished() then
         self:showSummary()
@@ -502,6 +524,57 @@ function QuizScreen:renderGame(q, max_w, max_h)
     return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
 end
 
+function QuizScreen:renderFeedback(max_w, max_h)
+    local fb = self._feedback
+    local r = fb.reward
+    local content = VerticalGroup:new{ align = "center" }
+    local head = fb.correct
+        and (r.stars_gained > 1 and "★★ 太厉害了！" or "★ 答对啦！")
+        or "☆ 再试一次"
+    content[#content + 1] = UI.makeFittedText(
+        head, self.font_name,
+        math.floor(Screen:scaleBySize(52)), max_w, math.floor(max_h * 0.20),
+        { bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+    )
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(18) }
+    content[#content + 1] = UI.makeFittedText(
+        r.message, "cfont",
+        math.floor(Screen:scaleBySize(26)), max_w, math.floor(max_h * 0.18),
+        { fgcolor = Blitbuffer.COLOR_BLACK }
+    )
+    if fb.correct and r.stars_gained > 0 then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(10) }
+        content[#content + 1] = UI.makeFittedText(
+            string.format("获得 %d 颗小星星 · 连对 %d 题", r.stars_gained, r.combo),
+            "cfont", math.floor(Screen:scaleBySize(22)), max_w, math.floor(max_h * 0.10),
+            { bold = true, fgcolor = Blitbuffer.COLOR_DARK_GRAY }
+        )
+    end
+    if fb.explain and fb.explain ~= "" then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
+        content[#content + 1] = UI.makeFittedText(
+            fb.explain, "cfont",
+            math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.12),
+            { fgcolor = Blitbuffer.COLOR_GRAY_3 }
+        )
+    end
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(14) }
+    content[#content + 1] = UI.makeFittedText(
+        string.format("累计 %d 颗星 · %s", r.stars, r.title),
+        "cfont", math.floor(Screen:scaleBySize(18)), max_w, math.floor(max_h * 0.08),
+        { fgcolor = Blitbuffer.COLOR_DARK_GRAY }
+    )
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(22) }
+    content[#content + 1] = UI.BigButton:new{
+        width = math.min(max_w, math.floor(Screen:scaleBySize(300))),
+        height = math.floor(Screen:scaleBySize(90)),
+        title = "继续下一题",
+        bold = true,
+        callback = function() self:advance() end,
+    }
+    return CenterContainer:new{ dimen = Geom:new{ w = max_w, h = max_h }, content }
+end
+
 function QuizScreen:rebuild(skip_dirty)
     if self[1] then self[1]:free() end
     local W, H = Screen:getWidth(), Screen:getHeight()
@@ -530,7 +603,9 @@ function QuizScreen:rebuild(skip_dirty)
     local margin = math.floor(W * 0.06)
     local max_w = W - margin * 2
     local body
-    if q then
+    if self._feedback then
+        body = self:renderFeedback(max_w, body_h)
+    elseif q then
         if q.kind == "choice" then
             body = self:renderChoice(q, max_w, body_h)
         elseif q.kind == "flip" then
@@ -554,7 +629,9 @@ function QuizScreen:rebuild(skip_dirty)
     }
 
     local footer
-    if q and q.kind == "flashcard" then
+    if self._feedback then
+        footer = TextWidget:new{ text = " ", face = Font:getFace("xx_smallinfofont", 15) }
+    elseif q and q.kind == "flashcard" then
         local gap = math.floor(Screen:scaleBySize(16))
         local bw = math.floor((max_w - gap) / 2)
         local bh = math.floor(Screen:scaleBySize(96))

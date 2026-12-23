@@ -17,6 +17,7 @@ local ffiUtil = require("ffi/util")
 local util = require("util")
 
 local Registry = require("mengmeng_registry")
+local Rewards = require("mengmeng_rewards")
 local SRS = require("mengmeng_srs")
 local Storage = require("mengmeng_storage")
 local HomeScreen = require("mengmeng_home")
@@ -56,6 +57,27 @@ function MengmengPlugin:init()
             ffiUtil.fsyncOpenedFile,
             ffiUtil.fsyncDirectory
         )
+    end
+    self.reward_store = Storage.new(
+        settings_dir .. "/mengmeng_rewards.tsv",
+        ffiUtil.fsyncOpenedFile,
+        ffiUtil.fsyncDirectory
+    )
+    local saved_rewards, rec_ok = self.reward_store:load("rewards")
+    if saved_rewards and saved_rewards.global then
+        local v = saved_rewards.global
+        self.rewards = {
+            stars = v.stage or 0,
+            combo = v.seen or 0,
+            best_combo = v.know or 0,
+            total_right = v.unknow or 0,
+            total_wrong = v.streak or 0,
+        }
+    else
+        self.rewards = Rewards.newState()
+    end
+    if not rec_ok then
+        -- rewards file is optional; ignore first-run absence
     end
     self.home_screen = nil
     self.unit_menu = nil
@@ -97,7 +119,6 @@ end
 function MengmengPlugin:addToMainMenu(menu_items)
     menu_items.mengmeng_practice = {
         text = "小小启蒙家",
-        sorting_hint = "more_tools",
         callback = function() self:showHome() end,
     }
 end
@@ -135,6 +156,24 @@ function MengmengPlugin:saveProgress(mod_id)
     return true
 end
 
+function MengmengPlugin:saveRewards()
+    local r = self.rewards or Rewards.newState()
+    local recs = {
+        global = {
+            id = "global",
+            stage = r.stars or 0,
+            seen = r.combo or 0,
+            know = r.best_combo or 0,
+            unknow = r.total_right or 0,
+            streak = r.total_wrong or 0,
+            lapsed = false,
+            last_time = os.time(),
+            due_time = 0,
+        },
+    }
+    self.reward_store:save(recs, "rewards")
+end
+
 function MengmengPlugin:getAllQuestions(mod)
     return Registry.getAllQuestions(mod, { shuffle = self.prefs.shuffle_new })
 end
@@ -161,6 +200,7 @@ function MengmengPlugin:showHome()
         prefs = self.prefs,
         standalone_mode = self.standalone_mode,
         get_summary = function(mod) return self:getStats(mod) end,
+        get_rewards = function() return self.rewards end,
         on_select_module = function(mod)
             self:showUnitMenu(mod)
         end,
@@ -317,6 +357,8 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
     screen = QuizScreen:new{
         session = session,
         prefs = self.prefs,
+        rewards_state = self.rewards,
+        on_rewards_change = function() self:saveRewards() end,
         on_save = function() self:saveProgress(mod.id) end,
         on_close = function()
             if self.quiz_screen == screen then self.quiz_screen = nil end

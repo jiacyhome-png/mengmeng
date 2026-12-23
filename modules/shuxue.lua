@@ -136,12 +136,147 @@ local function makeSum10Questions()
     return qs
 end
 
+local function makeAdd20Questions()
+    local qs = {}
+    local idx = 0
+    for a = 6, 15 do
+        for b = 1, 20 - a do
+            if a + b > 10 then
+                idx = idx + 1
+                local sum = a + b
+                local opts, ans = makeNumericOptions(sum, 1, 20, idx)
+                qs[#qs + 1] = {
+                    id = string.format("shuxue:add20:%d+%d", a, b),
+                    kind = "choice",
+                    prompt = string.format("%d + %d = ?", a, b),
+                    hint = "先凑成 10，再加剩下的",
+                    options = opts,
+                    answer = ans,
+                    explain = string.format("%d + %d = %d", a, b, sum),
+                }
+            end
+        end
+    end
+    return qs
+end
+
+local function makeSub20Questions()
+    local qs = {}
+    local idx = 0
+    for a = 11, 20 do
+        for b = 1, 9 do
+            if a - b >= 1 then
+                idx = idx + 1
+                local diff = a - b
+                local opts, ans = makeNumericOptions(diff, 1, 20, idx)
+                qs[#qs + 1] = {
+                    id = string.format("shuxue:sub20:%d-%d", a, b),
+                    kind = "choice",
+                    prompt = string.format("%d - %d = ?", a, b),
+                    hint = "先减到 10，再减剩下的",
+                    options = opts,
+                    answer = ans,
+                    explain = string.format("%d - %d = %d", a, b, diff),
+                }
+            end
+        end
+    end
+    return qs
+end
+
+local function makePatternQuestions()
+    local qs = {}
+    local symbols = { "●", "▲", "★", "◆" }
+    local patterns = {
+        { "ABAB", { 1, 2, 1, 2 } },
+        { "AABB", { 1, 1, 2, 2 } },
+        { "ABC",  { 1, 2, 3, 1, 2, 3 } },
+    }
+    for i = 1, 18 do
+        local p = patterns[((i - 1) % #patterns) + 1]
+        local s1 = symbols[((i - 1) % #symbols) + 1]
+        local s2 = symbols[((i) % #symbols) + 1]
+        local s3 = symbols[((i + 1) % #symbols) + 1]
+        local map = { [1] = s1, [2] = s2, [3] = s3 }
+        local seq, next_code = {}, nil
+        for k = 1, #p[2] do
+            seq[#seq + 1] = map[p[2][k]]
+            if k == #p[2] then
+                next_code = p[2][(k % #p[2]) + 1]
+            end
+        end
+        local answer_text = map[next_code]
+        local opts = { answer_text }
+        for _, sym in ipairs(symbols) do
+            local dup = false
+            for _, o in ipairs(opts) do if o == sym then dup = true end end
+            if not dup then opts[#opts + 1] = sym end
+            if #opts >= 3 then break end
+        end
+        local rot = (i % 3)
+        if rot > 0 then
+            local tmp = opts; opts = {}
+            for k = 1, #tmp do opts[((k + rot - 1) % #tmp) + 1] = tmp[k] end
+        end
+        local ans
+        for k, o in ipairs(opts) do if o == answer_text then ans = k end end
+        qs[#qs + 1] = {
+            id = "shuxue:pattern:" .. i,
+            kind = "choice",
+            prompt = "找规律，下一个是什么？",
+            hint = table.concat(seq, "  ") .. "  ?",
+            options = opts,
+            answer = ans,
+            explain = "按规律接着排，下一个是 " .. answer_text,
+        }
+    end
+    return qs
+end
+
+local function makeClockQuestions()
+    local qs = {}
+    for h = 1, 12 do
+        local correct = tostring(h) .. " 点"
+        local opts = { correct }
+        local delta = 1
+        while #opts < 3 do
+            local cand = ((h + delta - 1) % 12) + 1
+            local text = tostring(cand) .. " 点"
+            local dup = false
+            for _, o in ipairs(opts) do if o == text then dup = true end end
+            if not dup then opts[#opts + 1] = text end
+            delta = delta + 1
+        end
+        local rot = (h % 3)
+        if rot > 0 then
+            local tmp = opts; opts = {}
+            for k = 1, #tmp do opts[((k + rot - 1) % #tmp) + 1] = tmp[k] end
+        end
+        local ans
+        for k, o in ipairs(opts) do if o == correct then ans = k end end
+        qs[#qs + 1] = {
+            id = "shuxue:clock:" .. h,
+            kind = "choice",
+            prompt = "分针指着 12，时针指着 " .. h .. "，是几点？",
+            hint = "分针指 12 就是整点",
+            options = opts,
+            answer = ans,
+            explain = "现在是 " .. correct,
+        }
+    end
+    return qs
+end
+
 local UNITS = {
-    { id = "add", title = "10以内加法", build = makeAddQuestions },
-    { id = "sub", title = "10以内减法", build = makeSubQuestions },
-    { id = "cmp", title = "比大小", build = makeCompareQuestions },
-    { id = "count", title = "数图形", build = makeCountQuestions },
-    { id = "sum10", title = "凑十好朋友", build = makeSum10Questions },
+    { id = "add", title = "第1关 · 加法糖果屋", build = makeAddQuestions },
+    { id = "sub", title = "第2关 · 减法小超市", build = makeSubQuestions },
+    { id = "cmp", title = "第3关 · 比大小擂台", build = makeCompareQuestions },
+    { id = "count", title = "第4关 · 图形数数屋", build = makeCountQuestions },
+    { id = "sum10", title = "第5关 · 凑十好朋友", build = makeSum10Questions },
+    { id = "add20", title = "第6关 · 20以内加法", build = makeAdd20Questions },
+    { id = "sub20", title = "第7关 · 20以内减法", build = makeSub20Questions },
+    { id = "pattern", title = "第8关 · 图形找规律", build = makePatternQuestions },
+    { id = "clock", title = "第9关 · 认识时钟", build = makeClockQuestions },
 }
 
 return {

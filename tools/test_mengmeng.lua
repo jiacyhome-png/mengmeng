@@ -11,6 +11,7 @@ local function check(cond, msg)
 end
 
 local Registry = require("mengmeng_registry")
+local Rewards = require("mengmeng_rewards")
 local SRS = require("mengmeng_srs")
 local Storage = require("mengmeng_storage")
 
@@ -132,6 +133,22 @@ local function run()
     end
     check(found_sum, "stable math id")
     print("[PASS] 6. Module content spot checks verified")
+
+    -- 7. Reward engine
+    local st = Rewards.newState()
+    check(Rewards.titleFor(0) == "启蒙小豆芽", "initial title")
+    for i = 1, 5 do
+        local r = Rewards.recordAnswer(st, true)
+        check(r.combo == i, "combo " .. i)
+        if i == 3 or i == 5 then
+            check(r.message:find("连对"), "combo milestone praise at " .. i)
+        end
+    end
+    local rw = Rewards.recordAnswer(st, false)
+    check(rw.stars_gained == 0 and st.combo == 0 and st.stars == 5, "wrong resets combo")
+    st.stars = 100
+    check(Rewards.titleFor(st.stars) == "小小院士", "title unlock")
+    print("[PASS] 7. Star / combo / title reward engine verified")
 
     print(string.format("ALL PASS — %d assertions", asserts))
 end

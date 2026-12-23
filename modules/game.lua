@@ -109,12 +109,99 @@ local function makeSum10()
     return qs
 end
 
+local function makeSpotDiff()
+    local rounds = {
+        { "●", "▲" }, { "★", "☆" }, { "猫", "猫" }, { "大", "大" },
+        { "3", "8" }, { "A", "A" }, { "红", "红" }, { "○", "●" },
+    }
+    local qs = {}
+    for i, r in ipairs(rounds) do
+        local same, diff = r[1], r[2]
+        if same == diff then
+            diff = (same == "猫") and "狗" or ((same == "大") and "小" or ((same == "A") and "B" or "红"))
+        end
+        local cells = {}
+        local pos = ((i * 3) % 6) + 1
+        for k = 1, 6 do cells[k] = (k == pos) and diff or same end
+        qs[#qs + 1] = {
+            id = "game:spot_diff:" .. i,
+            kind = "game",
+            prompt = "找不同：哪一个和别人不一样？",
+            hint = "点出那个特别的小家伙",
+            game = { kind = "spot", cells = cells, targets = { diff }, max_wrong = 2 },
+        }
+    end
+    return qs
+end
+
+local function makeSpotLetter()
+    local letters = { "A", "B", "C", "D", "E", "F", "G", "H", "J", "K" }
+    local qs = {}
+    for i, t in ipairs(letters) do
+        local cells = {}
+        for k = 1, 6 do
+            cells[k] = string.char(65 + (((i + k * 2) % 12)))
+        end
+        cells[((i * 5) % 6) + 1] = t
+        qs[#qs + 1] = {
+            id = "game:spot_letter:" .. t,
+            kind = "game",
+            prompt = "找出字母 " .. t,
+            hint = "睁大眼睛仔细找",
+            game = { kind = "spot", cells = cells, targets = { t }, max_wrong = 2 },
+        }
+    end
+    return qs
+end
+
+local function makeMatchAntonym()
+    local sets = {
+        { { "大", "小" }, { "多", "少" }, { "上", "下" } },
+        { { "开", "关" }, { "来", "去" }, { "前", "后" } },
+        { { "黑", "白" }, { "高", "矮" }, { "长", "短" } },
+        { { "冷", "热" }, { "早", "晚" }, { "左", "右" } },
+    }
+    local qs = {}
+    for i, pairs in ipairs(sets) do
+        qs[#qs + 1] = {
+            id = "game:match_antonym:" .. i,
+            kind = "game",
+            prompt = "翻牌配对：反义词好朋友",
+            hint = "大和小、上和下，找出相反的一对",
+            game = { kind = "match", pairs = pairs, max_wrong = 4 },
+        }
+    end
+    return qs
+end
+
+local function makeMatchShape()
+    local sets = {
+        { { "●", "圆形" }, { "▲", "三角" }, { "★", "星星" } },
+        { { "■", "方形" }, { "◆", "菱形" }, { "○", "空心圆" } },
+    }
+    local qs = {}
+    for i, pairs in ipairs(sets) do
+        qs[#qs + 1] = {
+            id = "game:match_shape:" .. i,
+            kind = "game",
+            prompt = "翻牌配对：图形 ↔ 名字",
+            hint = "记住图形的位置",
+            game = { kind = "match", pairs = pairs, max_wrong = 4 },
+        }
+    end
+    return qs
+end
+
 local UNITS = {
-    { id = "spot_zi", title = "找汉字", build = makeSpotZi },
-    { id = "spot_num", title = "找数字", build = makeSpotNum },
-    { id = "match_pinyin", title = "汉字拼音翻牌", build = makeMatchPinyin },
-    { id = "match_en", title = "英语单词翻牌", build = makeMatchEnglish },
-    { id = "sum10", title = "凑十配对", build = makeSum10 },
+    { id = "spot_zi", title = "第1关 · 找汉字", build = makeSpotZi },
+    { id = "spot_num", title = "第2关 · 找数字", build = makeSpotNum },
+    { id = "spot_diff", title = "第3关 · 找不同", build = makeSpotDiff },
+    { id = "spot_letter", title = "第4关 · 找字母", build = makeSpotLetter },
+    { id = "match_pinyin", title = "第5关 · 汉字拼音翻牌", build = makeMatchPinyin },
+    { id = "match_en", title = "第6关 · 英语单词翻牌", build = makeMatchEnglish },
+    { id = "match_antonym", title = "第7关 · 反义词翻牌", build = makeMatchAntonym },
+    { id = "match_shape", title = "第8关 · 图形翻牌", build = makeMatchShape },
+    { id = "sum10", title = "第9关 · 凑十配对", build = makeSum10 },
 }
 
 return {

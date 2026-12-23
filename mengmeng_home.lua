@@ -36,6 +36,7 @@ local MengmengHomeScreen = InputContainer:extend{
     standalone_mode = false,
     suppress_close_refresh = false,
     get_summary = nil,
+    get_rewards = nil,
     on_select_module = nil,
     on_open_settings = nil,
     on_close = nil,
@@ -81,9 +82,12 @@ function MengmengHomeScreen:rebuild(skip_dirty)
         total_items = total_items + ((s and s.total) or 0)
     end
 
-    local subtitle = total_due > 0
+    local rewards = self.get_rewards and self.get_rewards() or nil
+    local star_tag = rewards and string.format(" · ★%d %s", rewards.stars or 0, rewards.title or "")
+        or ""
+    local subtitle = (total_due > 0
         and string.format("今日待复习 %d 题 · 共 %d 个启蒙模块", total_due, #self.modules)
-        or string.format("共 %d 个启蒙模块 · %d 道题", #self.modules, total_items)
+        or string.format("共 %d 个启蒙模块 · %d 道题", #self.modules, total_items)) .. star_tag
 
     local title_bar = TitleBar:new{
         width = W,

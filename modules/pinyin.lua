@@ -3,7 +3,7 @@
 
 local GROUPS = {
     {
-        id = "shengmu", title = "声母（一）", label = "声母",
+        id = "shengmu", title = "第1关 · 声母小火车", label = "声母",
         items = {
             { "b", "bà 爸" }, { "p", "pá 爬" }, { "m", "mā 妈" }, { "f", "fó 佛" },
             { "d", "dà 大" }, { "t", "tù 兔" }, { "n", "nǐ 你" }, { "l", "lè 乐" },
@@ -11,7 +11,7 @@ local GROUPS = {
         },
     },
     {
-        id = "shengmu2", title = "声母（二）", label = "声母",
+        id = "shengmu2", title = "第2关 · 声母大冒险", label = "声母",
         items = {
             { "q", "qì 气" }, { "x", "xī 西" }, { "zh", "zhī 知" }, { "ch", "chī 吃" },
             { "sh", "shī 狮" }, { "r", "rì 日" }, { "z", "zì 字" }, { "c", "cài 菜" },
@@ -19,7 +19,7 @@ local GROUPS = {
         },
     },
     {
-        id = "yunmu", title = "单韵母与复韵母", label = "韵母",
+        id = "yunmu", title = "第3关 · 韵母彩虹桥", label = "韵母",
         items = {
             { "a", "mā 妈" }, { "o", "bō 波" }, { "e", "é 鹅" }, { "i", "yī 一" },
             { "u", "wū 屋" }, { "ü", "yú 鱼" }, { "ai", "bái 白" }, { "ei", "bēi 杯" },
@@ -29,7 +29,7 @@ local GROUPS = {
         },
     },
     {
-        id = "zhengti", title = "整体认读与拼读", label = "整体认读音节",
+        id = "zhengti", title = "第4关 · 整体认读岛", label = "整体认读音节",
         items = {
             { "zhi", "zhī 蜘蛛" }, { "chi", "chī 吃饭" }, { "shi", "shī 狮子" },
             { "ri", "rì 日出" }, { "zi", "zì 写字" }, { "ci", "cì 刺猬" },
@@ -37,6 +37,23 @@ local GROUPS = {
             { "yu", "yú 小鱼" }, { "ye", "yè 树叶" }, { "yue", "yuè 月亮" },
             { "yuan", "yuán 圆圆" }, { "yin", "yīn 声音" }, { "yun", "yún 白云" },
             { "ying", "yīng 老鹰" },
+        },
+    },
+    {
+        id = "pindu", title = "第5关 · 拼读小火车", label = "拼读音节",
+        items = {
+            { "ba", "bā 八" }, { "bo", "bō 波" }, { "ma", "mā 妈" }, { "fa", "fā 发" },
+            { "da", "dà 大" }, { "di", "dī 低" }, { "tu", "tù 兔" }, { "ni", "nǐ 你" },
+            { "lu", "lù 路" }, { "ge", "gē 哥" }, { "ku", "kǒu 口" }, { "he", "hē 喝" },
+            { "ji", "jī 鸡" }, { "qi", "qì 气" }, { "xi", "xī 西" }, { "zhu", "zhū 猪" },
+            { "chi", "chī 吃" }, { "shu", "shū 书" }, { "zi", "zì 字" }, { "yu", "yú 鱼" },
+        },
+    },
+    {
+        id = "shengdiao", title = "第6关 · 声调小山坡", label = "声调",
+        items = {
+            { "一声", "mā 妈" }, { "二声", "má 麻" },
+            { "三声", "mǎ 马" }, { "四声", "mà 骂" },
         },
     },
 }

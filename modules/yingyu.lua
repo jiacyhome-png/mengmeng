@@ -3,7 +3,7 @@
 
 local UNITS = {
     {
-        id = "letters", title = "字母大小写",
+        id = "letters", title = "第1关 · 字母大小写",
         kind = "case",
         items = {
             { "A", "a" }, { "B", "b" }, { "C", "c" }, { "D", "d" }, { "E", "e" },
@@ -14,7 +14,7 @@ local UNITS = {
         },
     },
     {
-        id = "animals", title = "动物 Animals",
+        id = "animals", title = "第2关 · 动物 Animals",
         items = {
             { "cat", "猫" }, { "dog", "狗" }, { "bird", "鸟" }, { "fish", "鱼" },
             { "duck", "鸭子" }, { "pig", "猪" }, { "cow", "牛" }, { "horse", "马" },
@@ -22,24 +22,47 @@ local UNITS = {
         },
     },
     {
-        id = "fruits", title = "水果 Fruits",
+        id = "fruits", title = "第3关 · 水果 Fruits",
         items = {
             { "apple", "苹果" }, { "banana", "香蕉" }, { "orange", "橙子" }, { "pear", "梨" },
             { "grape", "葡萄" }, { "peach", "桃子" }, { "lemon", "柠檬" }, { "melon", "瓜" },
         },
     },
     {
-        id = "colors", title = "颜色 Colors",
+        id = "colors", title = "第4关 · 颜色 Colors",
         items = {
             { "red", "红色" }, { "blue", "蓝色" }, { "yellow", "黄色" }, { "green", "绿色" },
             { "black", "黑色" }, { "white", "白色" }, { "pink", "粉色" }, { "purple", "紫色" },
         },
     },
     {
-        id = "numbers", title = "数字 Numbers",
+        id = "numbers", title = "第5关 · 数字 Numbers",
         items = {
             { "one", "1" }, { "two", "2" }, { "three", "3" }, { "four", "4" }, { "five", "5" },
             { "six", "6" }, { "seven", "7" }, { "eight", "8" }, { "nine", "9" }, { "ten", "10" },
+        },
+    },
+    {
+        id = "body", title = "第6关 · 身体 Body",
+        items = {
+            { "head", "头" }, { "eye", "眼睛" }, { "ear", "耳朵" }, { "nose", "鼻子" },
+            { "mouth", "嘴巴" }, { "hand", "手" }, { "foot", "脚" }, { "hair", "头发" },
+            { "face", "脸" }, { "arm", "手臂" }, { "leg", "腿" }, { "tooth", "牙齿" },
+        },
+    },
+    {
+        id = "family", title = "第7关 · 家人 Family",
+        items = {
+            { "dad", "爸爸" }, { "mum", "妈妈" }, { "grandpa", "爷爷" }, { "grandma", "奶奶" },
+            { "brother", "哥哥/弟弟" }, { "sister", "姐姐/妹妹" }, { "baby", "宝宝" }, { "friend", "朋友" },
+        },
+    },
+    {
+        id = "greetings", title = "第8关 · 问候与动作",
+        items = {
+            { "hello", "你好" }, { "bye", "再见" }, { "thanks", "谢谢" }, { "sorry", "对不起" },
+            { "yes", "是的" }, { "no", "不是" }, { "run", "跑" }, { "jump", "跳" },
+            { "walk", "走" }, { "sing", "唱歌" }, { "dance", "跳舞" }, { "read", "读书" },
         },
     },
 }
