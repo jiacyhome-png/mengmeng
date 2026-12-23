@@ -184,6 +184,20 @@ local function findIdx(opts, val)
     return 1
 end
 
+-- Split "音节 汉字" on the FIRST ASCII space.
+--
+-- NEVER use %s / %S here. Lua character classes are locale-dependent: some
+-- builds treat byte 0xA0 as whitespace, and 0xA0 is the 2nd byte of "à"
+-- (U+00E0 = C3 A0). Matching on it sliced the multi-byte character in half and
+-- produced a corrupt syllable ("bà" -> "b" + lone 0xC3) that renders as
+-- garbage on the e-ink screen. Plain find() on a literal space is byte-exact.
+local function splitSyllableHanzi(s)
+    s = tostring(s or "")
+    local i = s:find(" ", 1, true)
+    if not i then return s, s end
+    return s:sub(1, i - 1), s:sub(i + 1)
+end
+
 local function makeOptions(items, idx)
     local correct = items[idx][1]
     local opts = { correct }
@@ -207,10 +221,11 @@ local function buildQuestions(unit_id)
                 if g.mode == "tone" then
                     local code, example, pool = entry[1], entry[2], entry[3]
                     local opts = rotateList(pool, i % #pool)
+                    local _, tone_hanzi = splitSyllableHanzi(example)
                     qs[#qs + 1] = {
                         id = "pinyin:" .. g.id .. ":" .. code,
                         kind = "choice",
-                        prompt = "「" .. example:match("%s(.+)$") .. "」的正确拼音是？",
+                        prompt = "「" .. tone_hanzi .. "」的正确拼音是？",
                         hint = "一声平 · 二声扬 · 三声拐弯 · 四声降",
                         options = opts,
                         answer = findIdx(opts, code),
@@ -231,9 +246,7 @@ local function buildQuestions(unit_id)
                     }
                 else
                     local code, example = entry[1], entry[2]
-                    local syllable, hanzi = example:match("^(%S+)%s+(.+)$")
-                    syllable = syllable or example
-                    hanzi = hanzi or example
+                    local syllable, hanzi = splitSyllableHanzi(example)
                     local opts, answer = makeOptions(g.items, i)
                     qs[#qs + 1] = {
                         id = "pinyin:" .. g.id .. ":" .. code,
