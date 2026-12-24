@@ -149,6 +149,114 @@ function Settings.showOnboarding(plugin)
     UIManager:show(dialog)
 end
 
+-- 最近 N 天（含今天）的每日统计合计
+local function sumDaily(daily, days, now)
+    local total_a, total_c, total_secs, active = 0, 0, 0, 0
+    for i = 0, days - 1 do
+        local day = os.date("%Y-%m-%d", now - i * 86400)
+        local e = daily and daily[day]
+        if e then
+            local a = tonumber(e.stage) or 0
+            local c = tonumber(e.seen) or 0
+            local s = tonumber(e.know) or 0
+            total_a = total_a + a
+            total_c = total_c + c
+            total_secs = total_secs + s
+            if a > 0 or s > 0 then active = active + 1 end
+        end
+    end
+    return total_a, total_c, total_secs, active
+end
+
+local function pctText(correct, total)
+    if total <= 0 then return "" end
+    return string.format("（%.0f%%）", correct * 100.0 / total)
+end
+
+-- 家长报告：今日 / 最近 7 天答题与用时、各学科进度、已掌握 / 易错清单
+function Settings.showReport(plugin)
+    local now = os.time()
+    local daily = plugin.daily or {}
+    local lines = {}
+    lines[#lines + 1] = "【今日】"
+    local today = daily[os.date("%Y-%m-%d", now)]
+    local ta = today and tonumber(today.stage) or 0
+    local tc = today and tonumber(today.seen) or 0
+    local ts = today and tonumber(today.know) or 0
+    lines[#lines + 1] = string.format("  答题 %d 题 · 答对 %d 题%s · 约 %d 分钟",
+        ta, tc, pctText(tc, ta), math.floor(ts / 60 + 0.5))
+
+    local wa, wc, ws, wd = sumDaily(daily, 7, now)
+    lines[#lines + 1] = "【最近 7 天】"
+    lines[#lines + 1] = string.format("  答题 %d 题 · 答对 %d 题%s · 约 %d 分钟 · 学习 %d 天",
+        wa, wc, pctText(wc, wa), math.floor(ws / 60 + 0.5), wd)
+
+    local mods = plugin.modules or {}
+    local exam_cache = {}
+    local function mod_questions(mod)
+        if exam_cache[mod.id] == nil then
+            if plugin.ensureLoaded and not plugin.records[mod.id] then
+                plugin:ensureLoaded(mod.id)
+            end
+            local qs
+            if plugin.getAllQuestionsRaw then
+                qs = plugin:getAllQuestionsRaw(mod)
+            elseif plugin.getAllQuestions then
+                qs = plugin:getAllQuestions(mod)
+            else
+                qs = {}
+            end
+            exam_cache[mod.id] = qs or {}
+        end
+        return exam_cache[mod.id]
+    end
+
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "【各学科】"
+    for _, mod in ipairs(mods) do
+        local qs = mod_questions(mod)
+        local recs = plugin.records[mod.id] or {}
+        local s = SRS.computeStats(qs, recs, now)
+        lines[#lines + 1] = string.format("  %s：已学 %d/%d · 已掌握 %d · 待复习 %d · 错题 %d",
+            mod.name, s.seen_count, s.total, s.mastered_count, s.due_count, s.weak_count)
+    end
+
+    -- 已掌握 / 易错清单（每科最多各列 10 个 / 5 个）
+    local mastered, weak = {}, {}
+    for _, mod in ipairs(mods) do
+        local qs = mod_questions(mod)
+        local recs = plugin.records[mod.id] or {}
+        local mlist, wlist = {}, {}
+        for _, q in ipairs(qs) do
+            local r = recs[q.id]
+            if r and (r.seen or 0) > 0 then
+                local label = tostring(q.prompt or q.id)
+                if (r.stage or 0) >= SRS.MASTERED_STAGE then
+                    mlist[#mlist + 1] = label
+                elseif (r.stage or 0) == 0 or r.lapsed then
+                    wlist[#wlist + 1] = { label = label, unknow = r.unknow or 0 }
+                end
+            end
+        end
+        table.sort(wlist, function(a, b)
+            if (a.unknow or 0) ~= (b.unknow or 0) then
+                return (a.unknow or 0) > (b.unknow or 0)
+            end
+            return a.label < b.label
+        end)
+        for i = 1, math.min(10, #mlist) do mastered[#mastered + 1] = mlist[i] end
+        for i = 1, math.min(5, #wlist) do
+            weak[#weak + 1] = string.format("%s(%d次)", wlist[i].label, wlist[i].unknow or 0)
+        end
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "【已掌握】" .. (#mastered > 0 and table.concat(mastered, " ") or " 暂无")
+    lines[#lines + 1] = "【易错】" .. (#weak > 0 and table.concat(weak, " ") or " 暂无")
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "小提示：3 岁宝宝每次 5–10 分钟为宜，学完一轮可以休息一下。"
+    plugin:message(table.concat(lines, "\n"))
+end
+
 function Settings.showSettingsDialog(plugin, mod)
     local dialog
     local function close() UIManager:close(dialog) end
@@ -159,6 +267,9 @@ function Settings.showSettingsDialog(plugin, mod)
             close(); Settings.openFrontlightDialog(plugin)
         end }}
     end
+    buttons[#buttons + 1] = {{ text = "家长报告（今日/本周）", callback = function()
+        close(); Settings.showReport(plugin)
+    end }}
     buttons[#buttons + 1] = {{ text = "查看学习统计", callback = function()
         close(); Settings.showStats(plugin, mod)
     end }}

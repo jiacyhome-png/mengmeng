@@ -8,7 +8,7 @@ local plugin_path = arg and arg[1] or "."
 package.path = plugin_path .. "/?.lua;" .. plugin_path .. "/modules/?.lua;" .. package.path
 
 local Registry = require("mengmeng_registry")
-Registry._test_files = { "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
+Registry._test_files = { "qimeng.lua", "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
 local modules, load_errors = Registry.load(plugin_path, loadfile)
 
 local OUT_PATH = (arg and arg[2]) or (plugin_path .. "/tools/content_report.txt")
@@ -278,6 +278,49 @@ for _, mod in ipairs(modules) do
                 end
                 if q.hint and q.hint ~= "" then w("    提示: " .. q.hint) end
 
+            elseif q.kind == "pic_choice" then
+                local opts = q.options or {}
+                if #opts < 2 or #opts > 4 then
+                    issue("HIGH", where, "图片选项数量异常: " .. #opts)
+                end
+                if type(q.answer) ~= "number" or q.answer < 1 or q.answer > #opts then
+                    issue("HIGH", where, "answer 越界: " .. tostring(q.answer))
+                end
+                local seen = {}
+                for oi, o in ipairs(opts) do
+                    if type(o) ~= "table" or type(o.icon) ~= "string" or o.icon == "" then
+                        issue("HIGH", where, "图片选项 " .. oi .. " 缺少 icon")
+                    else
+                        if seen[o.icon] then
+                            issue("HIGH", where, "图片选项重复 icon「" .. o.icon .. "」")
+                        end
+                        seen[o.icon] = true
+                        local f = io.open(plugin_path .. "/images/" .. o.icon .. ".png", "rb")
+                        if not f then
+                            issue("HIGH", where, "图片 icon 不存在: " .. o.icon)
+                        else
+                            f:close()
+                        end
+                    end
+                    scanBadText(where, o.label)
+                    checkUtf8(where, "option" .. oi, o.label)
+                end
+                if q.visual_icon then
+                    local f = io.open(plugin_path .. "/images/" .. q.visual_icon .. ".png", "rb")
+                    if not f then
+                        issue("HIGH", where, "visual_icon 不存在: " .. tostring(q.visual_icon))
+                    else
+                        f:close()
+                    end
+                end
+                w(string.format("[%s] %s（图片题）", q.id, q.prompt))
+                if q.visual_icon then w("    看图: [" .. q.visual_icon .. "]") end
+                for oi, o in ipairs(opts) do
+                    w(string.format("    %s%d) [%s] %s", (oi == q.answer) and "★" or " ", oi,
+                        tostring(o.icon), tostring(o.label or "")))
+                end
+                if q.explain and q.explain ~= "" then w("    讲解: " .. q.explain) end
+
             elseif q.kind == "flip" then
                 w(string.format("[%s] %s", q.id, q.prompt))
                 if q.answer_text then w("    答案: " .. q.answer_text) end
@@ -297,8 +340,9 @@ local high, med = 0, 0
 for _, it in ipairs(issues) do
     if it.sev == "HIGH" then high = high + 1 else med = med + 1 end
 end
-w(string.format("题目总数: %d（choice=%d flashcard=%d game=%d flip=%d）",
-    counts.total, counts.choice or 0, counts.flashcard or 0, counts.game or 0, counts.flip or 0))
+w(string.format("题目总数: %d（choice=%d pic_choice=%d flashcard=%d game=%d flip=%d）",
+    counts.total, counts.choice or 0, counts.pic_choice or 0, counts.flashcard or 0,
+    counts.game or 0, counts.flip or 0))
 w(string.format("自动发现: HIGH=%d  MED=%d", high, med))
 w("")
 for _, it in ipairs(issues) do

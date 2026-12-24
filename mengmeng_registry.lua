@@ -74,6 +74,23 @@ function Registry.validateQuestion(q)
         if type(q.answer) ~= "number" or q.answer < 1 or q.answer > #q.options then
             return nil, "choice.answer 越界: " .. q.id
         end
+    elseif q.kind == "pic_choice" then
+        if type(q.options) ~= "table" or #q.options < 2 or #q.options > 4 then
+            return nil, "pic_choice 需要 2~4 个图片选项: " .. q.id
+        end
+        local seen_icon = {}
+        for i, o in ipairs(q.options) do
+            if type(o) ~= "table" or type(o.icon) ~= "string" or o.icon == "" then
+                return nil, "pic_choice.options[" .. i .. "] 需要 { icon = ... }: " .. q.id
+            end
+            if seen_icon[o.icon] then
+                return nil, "pic_choice 选项图标重复: " .. o.icon .. " (" .. q.id .. ")"
+            end
+            seen_icon[o.icon] = true
+        end
+        if type(q.answer) ~= "number" or q.answer < 1 or q.answer > #q.options then
+            return nil, "pic_choice.answer 越界: " .. q.id
+        end
     end
     return true
 end

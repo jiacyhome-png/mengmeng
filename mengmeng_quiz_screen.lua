@@ -41,6 +41,7 @@ local QuizScreen = InputContainer:extend{
     rewards_state = nil,
     on_rewards_change = nil,
     on_save = nil,
+    on_answer = nil, -- 每题正式提交（继续下一题）后回调：on_answer(correct)
     on_close = nil,
     on_retry_missed = nil,
     on_open_frontlight = nil,
@@ -247,6 +248,7 @@ function QuizScreen:advance()
     local fb = self._feedback
     if not fb then return end
     self.session:answer(fb.correct)
+    if self.on_answer then self.on_answer(fb.correct == true) end
     if self.on_save then self.on_save() end
     resetTransient(self)
     if self.session:isFinished() then
@@ -476,6 +478,81 @@ function QuizScreen:renderChoice(q, max_w, max_h)
         end
         content[#content + 1] = row
         if r < rows - 1 then content[#content + 1] = VerticalSpan:new{ width = gap } end
+    end
+    return content
+end
+
+-- 纯图片选择题（kind = "pic_choice"，3 岁启蒙）：
+-- 大图/点数卡作题干 + 3 张大图片按钮做选项，不依赖识字。
+function QuizScreen:renderPicChoice(q, max_w, max_h)
+    local content = VerticalGroup:new{ align = "center" }
+    local used_visual = false
+    if q.visual_icon then
+        local px = math.floor(math.min(max_w * 0.44, max_h * 0.34, Screen:scaleBySize(220)))
+        local w = Icons.make(q.visual_icon, px)
+        if w then
+            used_visual = true
+            content[#content + 1] = w
+            content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(10) }
+        end
+    end
+    if q.prompt and q.prompt ~= "" then
+        content[#content + 1] = UI.makeFittedText(q.prompt, self.font_name,
+            math.floor(Screen:scaleBySize(used_visual and 30 or 42)),
+            max_w, math.floor(max_h * 0.13),
+            { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
+    end
+    if q.hint and q.hint ~= "" then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(6) }
+        content[#content + 1] = UI.makeFittedText(q.hint, "cfont",
+            math.floor(Screen:scaleBySize(20)), max_w, math.floor(max_h * 0.10),
+            { fgcolor = Blitbuffer.COLOR_GRAY_3 })
+    end
+    content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(18) }
+
+    local opts = q.options or {}
+    local n = math.max(1, #opts)
+    local cols = (n <= 3) and n or 2
+    local rows = math.max(1, math.ceil(n / cols))
+    local gap = math.floor(Screen:scaleBySize(14))
+    local bw = math.floor((max_w - gap * (cols - 1)) / cols)
+    local avail_h = math.max(math.floor(Screen:scaleBySize(160)), math.floor(max_h * 0.46))
+    local bh = math.floor((avail_h - gap * (rows - 1)) / rows)
+    bh = math.max(math.floor(Screen:scaleBySize(120)),
+        math.min(bh, math.floor(Screen:scaleBySize(230))))
+
+    for r = 0, rows - 1 do
+        local row = HorizontalGroup:new{ align = "center" }
+        for c = 0, cols - 1 do
+            local idx = r * cols + c + 1
+            local o = opts[idx]
+            if o then
+                local choice_idx = idx
+                local answer = q.answer
+                row[#row + 1] = UI.PicButton:new{
+                    width = bw,
+                    height = bh,
+                    icon_factory = function(px) return Icons.make(o.icon, px) end,
+                    label = o.label or "",
+                    font_name = self.font_name,
+                    callback = function()
+                        local correct = (choice_idx == answer)
+                        local chosen = o.label or ""
+                        local right = (opts[answer] and opts[answer].label) or ""
+                        self:submitAnswer(correct, chosen, right)
+                    end,
+                }
+            else
+                row[#row + 1] = HorizontalSpan:new{ width = bw }
+            end
+            if c < cols - 1 then
+                row[#row + 1] = HorizontalSpan:new{ width = gap }
+            end
+        end
+        content[#content + 1] = row
+        if r < rows - 1 then
+            content[#content + 1] = VerticalSpan:new{ width = gap }
+        end
     end
     return content
 end
@@ -744,6 +821,13 @@ RENDERERS.choice = {
     render = QuizScreen.renderChoice,
     footer = function(screen, q, ctx)
         -- 有朗读音频时，底部固定放一个"听一听"大按钮
+        return screen:makeListenButton(q, math.min(ctx.max_w, math.floor(ctx.W * 0.82)), ctx.bh)
+    end,
+}
+RENDERERS.pic_choice = {
+    render = QuizScreen.renderPicChoice,
+    footer = function(screen, q, ctx)
+        -- 图片题：底部固定"听一听"按钮（有音频时）
         return screen:makeListenButton(q, math.min(ctx.max_w, math.floor(ctx.W * 0.82)), ctx.bh)
     end,
 }

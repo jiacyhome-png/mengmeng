@@ -22,6 +22,7 @@ local QuizScreen = require("mengmeng_quiz_screen")
 local UnitScreen = require("mengmeng_unit_screen")
 local UI = require("mengmeng_ui")
 local Paths = require("mengmeng_paths")
+local Util = require("mengmeng_util")
 local Settings = require("mengmeng_settings")
 
 local PREFS_KEY = "mengmeng_plugin_prefs"
@@ -32,8 +33,9 @@ local MengmengPlugin = WidgetContainer:extend{
 }
 
 -- 「3 岁启蒙」模式白名单：只展示适龄的学科与单元（原始数据不变，可随时切回全部）
-local AGE3_MODULE_ORDER = { "shizi", "yingyu", "game" }
+local AGE3_MODULE_ORDER = { "qimeng", "shizi", "yingyu", "game" }
 local AGE3_UNITS = {
+    qimeng = { animals = true, fruits = true, count = true, traffic = true, shapes = true, body = true },
     shizi = { nature = true, body = true, family = true, animals = true, numbers = true },
     yingyu = { animals = true, fruits = true, numbers = true, body = true, family = true, food = true, traffic = true },
     game = { spot_num = true, spot_diff = true },
@@ -83,6 +85,14 @@ function MengmengPlugin:init()
         ffiUtil.fsyncOpenedFile,
         ffiUtil.fsyncDirectory
     )
+    -- 每日学习统计（按天一行：stage=答题数 seen=答对数 know=学习秒数）
+    self.daily_store = Storage.new(
+        settings_dir .. "/mengmeng_daily.tsv",
+        ffiUtil.fsyncOpenedFile,
+        ffiUtil.fsyncDirectory
+    )
+    local saved_daily = self.daily_store:load("daily")
+    self.daily = saved_daily or {}
     local saved_rewards, rec_ok = self.reward_store:load("rewards")
     if saved_rewards and saved_rewards.global then
         local v = saved_rewards.global
@@ -234,6 +244,52 @@ function MengmengPlugin:roundCap()
     if cap < 0 then cap = 0 end
     if self:isAge3() and (cap == 0 or cap > 8) then cap = 8 end
     return cap
+end
+
+-- ---- 每日学习统计（家长报告用） ----
+local function todayKey(now)
+    return os.date("%Y-%m-%d", now or os.time())
+end
+
+local function dailyEntry(self, now)
+    local key = todayKey(now)
+    local e = self.daily[key]
+    if not e then
+        e = { id = key, stage = 0, seen = 0, know = 0, unknow = 0,
+              streak = 0, lapsed = false, last_time = 0, due_time = 0 }
+        self.daily[key] = e
+    end
+    e.last_time = now or os.time()
+    return e
+end
+
+function MengmengPlugin:saveDaily()
+    if self.daily_store then self.daily_store:save(self.daily, "daily") end
+end
+
+-- 记一次已提交的答题（stage=答题数，seen=答对数）
+function MengmengPlugin:recordDailyAnswer(correct)
+    self.daily = self.daily or {}
+    local e = dailyEntry(self)
+    e.stage = (e.stage or 0) + 1
+    if correct then e.seen = (e.seen or 0) + 1 end
+    self:saveDaily()
+end
+
+-- 累加学习时长（秒）；单次最多计 30 分钟，避免挂机虚高
+function MengmengPlugin:recordDailyStudyTime(secs)
+    secs = tonumber(secs) or 0
+    if secs < 2 then return end
+    if secs > 1800 then secs = 1800 end
+    self.daily = self.daily or {}
+    local e = dailyEntry(self)
+    e.know = (e.know or 0) + math.floor(secs)
+    self:saveDaily()
+end
+
+-- 学科全部题目（不受年龄模式过滤；家长报告用）
+function MengmengPlugin:getAllQuestionsRaw(mod)
+    return Registry.getAllQuestions(mod, { shuffle = false })
 end
 
 function MengmengPlugin:getAllQuestions(mod)
@@ -442,8 +498,13 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
         rewards_state = self.rewards,
         on_rewards_change = function() self:saveRewards() end,
         on_save = function() self:saveProgress(mod.id) end,
+        on_answer = function(correct) self:recordDailyAnswer(correct) end,
         on_close = function()
             if self.quiz_screen == screen then self.quiz_screen = nil end
+            if self._quiz_started then
+                self:recordDailyStudyTime(Util.nowSec() - self._quiz_started)
+                self._quiz_started = nil
+            end
             self:refreshVisibleScreens()
         end,
         on_retry_missed = function(missed)
@@ -456,6 +517,7 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
         end or nil,
     }
     self.quiz_screen = screen
+    self._quiz_started = Util.nowSec()
     UIManager:show(screen)
     return true
 end

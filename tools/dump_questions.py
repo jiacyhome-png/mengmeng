@@ -34,7 +34,7 @@ lua.execute(
 registry = lua.require("mengmeng_registry")
 if isinstance(registry, tuple):
     registry = registry[0]
-registry._test_files = lua.eval('{"shizi.lua","pinyin.lua","yuwen.lua","shuxue.lua","yingyu.lua","game.lua"}')
+registry._test_files = lua.eval('{"qimeng.lua","shizi.lua","pinyin.lua","yuwen.lua","shuxue.lua","yingyu.lua","game.lua"}')
 modules, load_errors = registry.load(PLUGIN_DIR, lua.eval("loadfile"))
 if isinstance(modules, tuple):
     modules = modules[0]

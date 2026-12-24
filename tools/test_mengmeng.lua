@@ -16,7 +16,7 @@ local SRS = require("mengmeng_srs")
 local Storage = require("mengmeng_storage")
 
 local MODULE_FILES = {
-    "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua",
+    "qimeng.lua", "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua",
 }
 Registry._test_files = MODULE_FILES
 
@@ -31,7 +31,7 @@ local function run()
     local modules, errors = Registry.load(plugin_path, loadfile)
     check(#errors == 0, "registry errors: " .. table.concat(errors, "; "))
     check(#modules == #MODULE_FILES, "module count = " .. #modules)
-    local expected_ids = { "shizi", "pinyin", "yuwen", "shuxue", "yingyu", "game" }
+    local expected_ids = { "qimeng", "shizi", "pinyin", "yuwen", "shuxue", "yingyu", "game" }
     for i, id in ipairs(expected_ids) do
         check(modules[i].id == id, "module order: " .. id)
     end
@@ -56,6 +56,16 @@ local function run()
                     seen_opt[o] = true
                 end
                 check(q.options[q.answer] ~= nil, "answer points to existing option: " .. q.id)
+            end
+            if q.kind == "pic_choice" then
+                local seen_icon = {}
+                for oi, o in ipairs(q.options) do
+                    check(type(o) == "table" and type(o.icon) == "string" and o.icon ~= "",
+                        "pic_choice option icon: " .. q.id .. "#" .. oi)
+                    check(not seen_icon[o.icon], "duplicate pic_choice icon: " .. q.id .. " " .. o.icon)
+                    seen_icon[o.icon] = true
+                end
+                check(q.options[q.answer] ~= nil, "pic_choice answer in range: " .. q.id)
             end
             if q.kind == "game" then
                 check(type(q.game) == "table" and type(q.game.kind) == "string", "game payload: " .. q.id)
@@ -95,8 +105,9 @@ local function run()
     local yuwen_qs = nil
     for _, m in ipairs(modules) do if m.id == "yuwen" then yuwen_qs = Registry.getAllQuestions(m) end end
     check(yuwen_qs ~= nil and #yuwen_qs >= 450, "yuwen expanded >= 450 questions, got " .. tostring(yuwen_qs and #yuwen_qs))
-    print(string.format("[PASS] 3. %d questions verified (flashcard=%d choice=%d game=%d)",
-        total_questions, kind_counts.flashcard or 0, kind_counts.choice or 0, kind_counts.game or 0))
+    print(string.format("[PASS] 3. %d questions verified (flashcard=%d choice=%d pic_choice=%d game=%d)",
+        total_questions, kind_counts.flashcard or 0, kind_counts.choice or 0,
+        kind_counts.pic_choice or 0, kind_counts.game or 0))
 
     -- 4. SRS engine
     local recs = {}
@@ -150,9 +161,25 @@ local function run()
     print("[PASS] 5. Atomic TSV storage & .bak recovery verified")
 
     -- 6. Spot-check module content correctness
-    local shizi = Registry.getUnitQuestions(modules[1], "nature")
+    local function mod_by_id(modules_list, id)
+        for _, m in ipairs(modules_list) do
+            if m.id == id then return m end
+        end
+        return nil
+    end
+    local shizi = Registry.getUnitQuestions(mod_by_id(modules, "shizi"), "nature")
     check(shizi[1].visual and shizi[1].visual.grid == true, "shizi grid visual")
-    local math_qs = Registry.getUnitQuestions(modules[4], "add")
+    local qimeng_mod = mod_by_id(modules, "qimeng")
+    check(qimeng_mod ~= nil, "qimeng module loaded")
+    local qm_count = Registry.getUnitQuestions(qimeng_mod, "count")
+    check(#qm_count == 8, "qimeng count unit has 8 questions")
+    local qm_ans_ok = true
+    for _, q in ipairs(qm_count) do
+        local o = q.options[q.answer]
+        if not (o and o.icon == q.visual_icon) then qm_ans_ok = false end
+    end
+    check(qm_ans_ok, "qimeng count answer matches visual_icon dots")
+    local math_qs = Registry.getUnitQuestions(mod_by_id(modules, "shuxue"), "add")
     check(#math_qs == 45, "10以内加法 45 题")
     local found_sum = false
     for _, q in ipairs(math_qs) do

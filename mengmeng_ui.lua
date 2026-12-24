@@ -305,4 +305,71 @@ function UI.buildCardGrid(items, opts)
     return { widget = grid, rows = rows, cols = cols, card_w = card_w, gap = gap }
 end
 
+-- 纯图片选项按钮（3 岁启蒙图片题用）：大图居中 + 可选小字说明
+local PicButton = InputContainer:extend{
+    width = 200,
+    height = 200,
+    icon_factory = nil,
+    label = "",
+    font_name = "cfont",
+    background = Blitbuffer.COLOR_WHITE,
+    tap_debounce_ms = 140,
+    callback = nil,
+}
+
+function PicButton:init()
+    local border = math.max(2, Screen:scaleBySize(2.5))
+    local radius = Screen:scaleBySize(14)
+    local pad = math.floor(Screen:scaleBySize(10))
+    local inner_w = self.width - border * 2
+    local inner_h = self.height - border * 2
+    local has_label = self.label ~= nil and self.label ~= ""
+    local label_h = has_label and math.floor(inner_h * 0.20) or 0
+    local icon_size = math.max(20, math.min(inner_w - pad * 2, inner_h - pad * 2 - label_h))
+    local content = VerticalGroup:new{ align = "center" }
+    if self.icon_factory then
+        local ok, w = pcall(self.icon_factory, icon_size)
+        if ok and w then content[#content + 1] = w end
+    end
+    if has_label then
+        content[#content + 1] = UI.makeFittedText(
+            self.label, self.font_name,
+            math.floor(label_h * 0.72), inner_w - pad * 2, label_h,
+            { fgcolor = Blitbuffer.COLOR_DARK_GRAY }
+        )
+    end
+    self.frame = FrameContainer:new{
+        bordersize = border,
+        color = Blitbuffer.COLOR_BLACK,
+        background = self.background,
+        radius = radius,
+        padding = 0,
+        margin = 0,
+        CenterContainer:new{
+            dimen = Geom:new{ w = inner_w, h = inner_h },
+            content,
+        },
+    }
+    self.dimen = self.frame:getSize()
+    self[1] = self.frame
+    self._last_tap = 0
+    self.ges_events = {
+        TapButton = {
+            GestureRange:new{ ges = "tap", range = function() return self.dimen end },
+        },
+    }
+end
+
+function PicButton:onTapButton()
+    local now = UI.nowSec()
+    if (now - (self._last_tap or 0)) * 1000 < (self.tap_debounce_ms or 140) then
+        return true
+    end
+    self._last_tap = now
+    if self.callback then self.callback() end
+    return true
+end
+
+UI.PicButton = PicButton
+
 return UI

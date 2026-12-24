@@ -254,7 +254,7 @@ local function findWidget(root, pred)
     return found
 end
 
-Registry._test_files = { "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
+Registry._test_files = { "qimeng.lua", "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
 local all_modules = Registry.load(plugin_path, loadfile)
 
 -- Traverse numeric child slots to collect interactive widgets.
@@ -294,19 +294,23 @@ local function tapNode(node)
     if node.onTapCell then return node:onTapCell() end
 end
 
-local function makeQuizScreen(qs_list, title, prefs)
+local function makeQuizScreen(qs_list, title, prefs, extra)
     local session = SRS.Session.new{
         title = title or "smoke",
         records = {},
         queue = SRS.buildQueue(qs_list, {}, { mode = "all_unit" }),
     }
-    local screen = QuizScreen:new{
+    local opts = {
         session = session,
         prefs = prefs or {},
         rewards_state = Rewards.newState(),
         on_save = function() end,
         on_close = function() end,
     }
+    if extra then
+        for k, v in pairs(extra) do opts[k] = v end
+    end
+    local screen = QuizScreen:new(opts)
     return screen, session
 end
 
@@ -1147,7 +1151,10 @@ local function run()
         setmetatable(fake3, { __index = Plugin })
         local ids = {}
         for _, m in ipairs(Plugin.visibleModules(fake3)) do ids[#ids + 1] = m.id end
-        check(table.concat(ids, ",") == "shizi,yingyu,game", "age3 modules = " .. table.concat(ids, ","))
+        check(table.concat(ids, ",") == "qimeng,shizi,yingyu,game",
+            "age3 modules = " .. table.concat(ids, ","))
+        check(#Plugin.visibleUnits(fake3, mb.qimeng) == 6, "age3 shows 6 qimeng units")
+        check(#Plugin.getAllQuestions(fake3, mb.qimeng) == 45, "age3 qimeng questions = 45")
         local uids = {}
         for _, u in ipairs(Plugin.visibleUnits(fake3, mb.shizi)) do uids[#uids + 1] = u.id end
         check(table.concat(uids, ",") == "nature,body,family,animals,numbers",
@@ -1172,6 +1179,164 @@ local function run()
         fakeall.prefs.round_cap = 0
         check(Plugin.roundCap(fakeall) == 0, "round_cap 0 = unlimited")
         print("[PASS] UI-16. 3 岁启蒙 age mode + round cap verified in main.lua")
+    end
+
+    -- 17. pic_choice renderer（3 岁图片题）：图片选项 + 点数卡题干 + 反馈
+    do
+        local q_pic = {
+            id = "qimeng:animals:1", kind = "pic_choice",
+            prompt = "小猫在哪里？点一点它", explain = "小猫",
+            audio = "qimeng_animals_1",
+            options = {
+                { icon = "dog", label = "小狗" },
+                { icon = "cat", label = "小猫" },
+                { icon = "bird", label = "小鸟" },
+            },
+            answer = 2,
+        }
+        local ps = makeQuizScreen({ q_pic }, "pic", { auto_audio = false })
+        local function picButtons(screen)
+            local out = {}
+            for _, b in ipairs(collectWidgets(screen)) do
+                if type(b.label) == "string" and b.icon_factory ~= nil then out[#out + 1] = b end
+            end
+            return out
+        end
+        local pbtns = picButtons(ps)
+        check(#pbtns == 3, "pic_choice renders 3 picture buttons, got " .. #pbtns)
+        local labels = {}
+        for _, b in ipairs(pbtns) do labels[#labels + 1] = b.label end
+        check(table.concat(labels, ",") == "小狗,小猫,小鸟", "pic labels = " .. table.concat(labels, ","))
+        local plisten
+        for _, b in ipairs(collectWidgets(ps)) do
+            if b.title == "听一听" then plisten = b end
+        end
+        check(plisten ~= nil, "pic_choice shows 听一听 footer button")
+        check(pbtns[1].icon_factory(120) ~= nil, "pic option icon factory returns widget")
+        fake_now = fake_now + 1
+        tapNode(pbtns[1])
+        check(ps._feedback ~= nil and ps._feedback.correct == false, "wrong picture judged wrong")
+        check(ps._feedback.right_text == "小猫", "feedback right_text = 小猫")
+        fake_now = fake_now + 1
+        ps:undo()
+        check(ps._feedback == nil, "undo returns to picture question")
+        fake_now = fake_now + 1
+        local pbtns2 = picButtons(ps)
+        tapNode(pbtns2[2])
+        check(ps._feedback ~= nil and ps._feedback.correct == true, "correct picture judged right")
+
+        local q_count = {
+            id = "qimeng:count:1", kind = "pic_choice",
+            prompt = "数一数，有几个？", visual_icon = "n3", explain = "3 个",
+            audio = "qimeng_count_1",
+            options = {
+                { icon = "n3", label = "3" },
+                { icon = "n4", label = "4" },
+                { icon = "n2", label = "2" },
+            },
+            answer = 1,
+        }
+        local cs = makeQuizScreen({ q_count }, "count", { auto_audio = false })
+        local vimg = findWidget(cs, function(w)
+            return type(w.file) == "string" and w.file:find("n3%.png") ~= nil
+        end)
+        check(vimg ~= nil, "count question renders visual dot card n3")
+        local cbtns = picButtons(cs)
+        check(#cbtns == 3, "count question renders 3 dot-card options")
+        fake_now = fake_now + 1
+        tapNode(cbtns[1])
+        check(cs._feedback ~= nil and cs._feedback.correct == true, "count correct option judged right")
+        print("[PASS] UI-17. pic_choice renderer: picture options + dot-card visual + feedback")
+    end
+
+    -- 18. 家长报告：今日 / 7 天 / 各学科 / 已掌握 / 易错
+    do
+        local Settings = require("mengmeng_settings")
+        local now = os.time()
+        local function dkey(off) return os.date("%Y-%m-%d", now - off * 86400) end
+        local daily = {}
+        daily[dkey(0)] = { id = dkey(0), stage = 4, seen = 3, know = 125, unknow = 0,
+            streak = 0, lapsed = false, last_time = now, due_time = 0 }
+        daily[dkey(1)] = { id = dkey(1), stage = 2, seen = 1, know = 60, unknow = 0,
+            streak = 0, lapsed = false, last_time = now - 86400, due_time = 0 }
+        daily[dkey(10)] = { id = dkey(10), stage = 50, seen = 50, know = 3000, unknow = 0,
+            streak = 0, lapsed = false, last_time = now - 10 * 86400, due_time = 0 }
+        local msgs3 = {}
+        local rep_p = {
+            message = function(_, t) msgs3[#msgs3 + 1] = t end,
+            prefs = {}, daily = daily,
+            modules = { { id = "shizi", name = "识字", units = {} } },
+            records = { shizi = {
+                ["a:1"] = { id = "a:1", stage = 5, seen = 3, know = 3, unknow = 0,
+                    streak = 3, lapsed = false, last_time = now, due_time = now + 864000 },
+                ["a:2"] = { id = "a:2", stage = 0, seen = 2, know = 1, unknow = 2,
+                    streak = 0, lapsed = true, last_time = now, due_time = now },
+            } },
+            getAllQuestionsRaw = function(_, mod)
+                return {
+                    { id = "a:1", prompt = "日" },
+                    { id = "a:2", prompt = "月" },
+                    { id = "a:3", prompt = "山" },
+                }
+            end,
+        }
+        Settings.showReport(rep_p)
+        local msg = msgs3[1] or ""
+        check(msg:find("【今日】", 1, true) ~= nil, "report has today section")
+        check(msg:find("答题 4 题", 1, true) ~= nil, "report today answered = 4")
+        check(msg:find("答对 3 题（75%）", 1, true) ~= nil, "report today accuracy = 75%")
+        check(msg:find("约 2 分钟", 1, true) ~= nil, "report today study minutes = 2")
+        check(msg:find("【最近 7 天】", 1, true) ~= nil, "report has 7-day section")
+        check(msg:find("答题 6 题", 1, true) ~= nil, "report 7-day answered = 6 (excludes day 10)")
+        check(msg:find("学习 2 天", 1, true) ~= nil, "report 7-day active days = 2")
+        check(msg:find("【各学科】", 1, true) ~= nil, "report has per-module section")
+        check(msg:find("识字：已学 2/3", 1, true) ~= nil and msg:find("已掌握 1", 1, true) ~= nil,
+            "report module line: " .. msg)
+        check(msg:find("【已掌握】日", 1, true) ~= nil, "report mastered list has 日")
+        check(msg:find("【易错】月(2次)", 1, true) ~= nil, "report weak list has 月(2次)")
+        print("[PASS] UI-18. Parent report (today/week/modules/mastered/weak) verified")
+    end
+
+    -- 19. on_answer 提交回调 + 每日统计 hooks
+    do
+        local Plugin = require("main")
+        local today = os.date("%Y-%m-%d")
+        local fake_d = {
+            prefs = { shuffle_new = false, age_mode = "all" },
+            records = {}, modules = {}, daily = {},
+        }
+        setmetatable(fake_d, { __index = Plugin })
+        Plugin.recordDailyAnswer(fake_d, true)
+        Plugin.recordDailyAnswer(fake_d, false)
+        check(fake_d.daily[today] ~= nil, "daily entry created for today")
+        check(fake_d.daily[today].stage == 2 and fake_d.daily[today].seen == 1,
+            "daily answer counters: stage=" .. tostring(fake_d.daily[today].stage)
+            .. " seen=" .. tostring(fake_d.daily[today].seen))
+        Plugin.recordDailyStudyTime(fake_d, 90)
+        check(fake_d.daily[today].know == 90, "daily study seconds added")
+        Plugin.recordDailyStudyTime(fake_d, 3600)
+        check(fake_d.daily[today].know == 90 + 1800, "study time per session capped at 30 min")
+        Plugin.recordDailyStudyTime(fake_d, 1)
+        check(fake_d.daily[today].know == 90 + 1800, "tiny study time ignored")
+
+        local answered = {}
+        local q1 = { id = "t:oa1", kind = "choice", prompt = "1+1=?",
+            options = { "2", "3" }, answer = 1, explain = "2" }
+        local oscreen = makeQuizScreen({ q1 }, "on_answer", {}, {
+            on_answer = function(c) answered[#answered + 1] = c end,
+        })
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(oscreen)) do
+            if b.title == "2" then tapNode(b) end
+        end
+        check(oscreen._feedback ~= nil and #answered == 0,
+            "on_answer fires only after 继续下一题 commit")
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(oscreen)) do
+            if type(b.title) == "string" and b.title:find("继续", 1, true) then tapNode(b) end
+        end
+        check(#answered == 1 and answered[1] == true, "on_answer receives correct=true on commit")
+        print("[PASS] UI-19. on_answer hook + daily stats hooks verified")
     end
 
     print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))

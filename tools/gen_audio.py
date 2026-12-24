@@ -8,6 +8,7 @@
       key = yingyu_<word>     例：audio/yingyu_cat.mp3 ← "cat"
   - 游戏题干（modules/game.lua 的 83 题）：读出题干，例 game_spot_zi_日 ← "找出「日」"
   - UI 固定语音（夸奖/鼓励/指令）：ui_praise_1、ui_oops_1、ui_read …
+  - 看图乐园（modules/qimeng.lua 的 45 题）：读 say/prompt，例 qimeng_animals_1 ← "小猫在哪里？点一点它"
 
 格式：MP3（32 kbps CBR / 22.05 kHz / 单声道），与设备端 gst-launch + mad 解码链匹配。
 
@@ -98,7 +99,7 @@ def load_modules():
     lua = LuaRuntime()
     lua.execute('package.path = "%s/?.lua;%s/modules/?.lua;" .. package.path'
                 % (PLUGIN_DIR, PLUGIN_DIR))
-    lua.execute('shizi = require("shizi"); yingyu = require("yingyu"); game = require("game")')
+    lua.execute('shizi = require("shizi"); yingyu = require("yingyu"); game = require("game"); qimeng = require("qimeng")')
     return lua
 
 
@@ -146,6 +147,18 @@ def build_tasks():
             continue
         seen_game.add(key)
         text = (q.prompt or "").replace("↔", "和")
+        tasks.append((key, text, "zh"))
+
+    # 看图乐园（3 岁启蒙图片题，45 题）：读 say 或 prompt
+    seen_qm = set()
+    qmq = g.qimeng.getQuestions()
+    for i in range(1, len(qmq) + 1):
+        q = qmq[i]
+        key = q.audio
+        if not key or key in seen_qm:
+            continue
+        seen_qm.add(key)
+        text = (q.say or q.prompt or "")
         tasks.append((key, text, "zh"))
 
     # 固定 UI 语音（夸奖/鼓励/指令）
@@ -200,7 +213,7 @@ def synthesize(text, voice, rate, out_mp3):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="shizi,yingyu,game,ui", help="shizi,yingyu,game,ui 的子集")
+    ap.add_argument("--only", default="shizi,yingyu,game,ui,qimeng", help="shizi,yingyu,game,ui,qimeng 的子集")
     ap.add_argument("--force", action="store_true", help="重新生成已存在的文件")
     ap.add_argument("--jobs", type=int, default=4, help="并行任务数")
     ap.add_argument("--rate-zh", type=int, default=RATE_ZH)
