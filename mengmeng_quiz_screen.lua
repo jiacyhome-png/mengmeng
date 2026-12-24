@@ -42,6 +42,7 @@ local QuizScreen = InputContainer:extend{
     on_rewards_change = nil,
     on_save = nil,
     on_answer = nil, -- 每题正式提交（继续下一题）后回调：on_answer(correct)
+    on_replay = nil, -- 结算页「再玩一轮」回调
     on_close = nil,
     on_retry_missed = nil,
     on_open_frontlight = nil,
@@ -199,6 +200,19 @@ function QuizScreen:makeListenButton(q, width, height)
     }
 end
 
+-- 反馈页「再听一遍」可用的音频 key：
+-- 英语「中译英」题（题干不读，防泄答）答完后可读正确答案的英文单词（yingyu_<word>.mp3）
+function QuizScreen:feedbackAudioKey(q, right_text)
+    if not q then return nil end
+    if not self:soundEnabled() or not Audio.available() then return nil end
+    if q.id and q.id:find(":en$") and right_text and right_text ~= "" then
+        local key = "yingyu_" .. tostring(right_text):lower()
+        if Audio.resolve(key) ~= nil then return key end
+    end
+    if q.audio and Audio.resolve(q.audio) ~= nil then return q.audio end
+    return nil
+end
+
 -- 进入新题时自动朗读一次（同一题重复 rebuild 不重复播）
 function QuizScreen:autoPlayFor(q)
     if not q or self._feedback then return end
@@ -286,31 +300,98 @@ function QuizScreen:undo()
     end
 end
 
+-- 结算页（视觉化）：大标题 + 1–3 颗大星星 + 大字大按钮（再玩一轮 / 只练错题 / 换个主题）
 function QuizScreen:showSummary()
     local s = self.session:summary()
-    local lines = {
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    local sc = function(v) return math.floor(Screen:scaleBySize(v)) end
+    local total = math.max(1, s.total_unique or 1)
+    local rate = (s.first_try_know or 0) / total
+    local stars_n = (rate >= 0.8) and 3 or ((rate >= 0.5) and 2 or 1)
+
+    local star_row = HorizontalGroup:new{ align = "center" }
+    local star_px = sc(64)
+    for i = 1, stars_n do
+        if i > 1 then star_row[#star_row + 1] = HorizontalSpan:new{ width = sc(12) } end
+        local sw = Icons.make("star", star_px)
+        if sw then star_row[#star_row + 1] = sw end
+    end
+
+    local text_lines = {
         string.format("本轮完成 %d 题", s.total_unique or 0),
-        string.format("一次答对：%d 题", s.first_try_know or 0),
-        string.format("需要加强：%d 题", s.first_try_unknow or 0),
-        string.format("纠错后记住：%d 题", s.recovered_count or 0),
+        string.format("一次答对 %d · 要加油 %d · 纠错后记住 %d",
+            s.first_try_know or 0, s.first_try_unknow or 0, s.recovered_count or 0),
     }
-    local buttons = {}
-    if s.missed_items and #s.missed_items > 0 and self.on_retry_missed then
-        buttons[#buttons + 1] = {{ text = "只练错题（" .. #s.missed_items .. "题）", callback = function()
+
+    local content = VerticalGroup:new{ align = "center" }
+    content[#content + 1] = VerticalSpan:new{ width = sc(36) }
+    content[#content + 1] = UI.makeFittedText("太棒啦！练习完成", self.font_name, sc(40),
+        W - sc(80), sc(80), { bold = true, fgcolor = Blitbuffer.COLOR_BLACK })
+    content[#content + 1] = VerticalSpan:new{ width = sc(20) }
+    content[#content + 1] = star_row
+    content[#content + 1] = VerticalSpan:new{ width = sc(18) }
+    content[#content + 1] = UI.makeFittedText(table.concat(text_lines, "\n"), "cfont", sc(22),
+        W - sc(80), sc(110), { fgcolor = Blitbuffer.COLOR_DARK_GRAY })
+    content[#content + 1] = VerticalSpan:new{ width = sc(26) }
+
+    local bw = math.min(W - sc(80), sc(340))
+    local bh = sc(72)
+    local function close_summary()
+        if self._summary_dialog then
             UIManager:close(self._summary_dialog)
             self._summary_dialog = nil
-            self.on_retry_missed(s.missed_items)
-        end }}
+        end
     end
-    buttons[#buttons + 1] = {{ text = "返回", callback = function()
-        UIManager:close(self._summary_dialog)
-        self._summary_dialog = nil
-        if self.on_close then self.on_close() end
-    end }}
-    self._summary_dialog = ButtonDialog:new{
-        title = "练习完成 · 真棒！",
-        text = table.concat(lines, "\n"),
-        buttons = buttons,
+    self._summary_buttons = {}
+    if self.on_replay then
+        local replay = UI.BigButton:new{
+            width = bw, height = bh, title = "再玩一轮",
+            font_name = self.font_name, bold = true,
+            callback = function()
+                close_summary()
+                self.on_replay()
+            end,
+        }
+        self._summary_buttons.replay = replay
+        content[#content + 1] = replay
+        content[#content + 1] = VerticalSpan:new{ width = sc(14) }
+    end
+    if s.missed_items and #s.missed_items > 0 and self.on_retry_missed then
+        local retry = UI.BigButton:new{
+            width = bw, height = bh,
+            title = "只练错题（" .. #s.missed_items .. "题）",
+            font_name = self.font_name, bold = true,
+            callback = function()
+                close_summary()
+                self.on_retry_missed(s.missed_items)
+            end,
+        }
+        self._summary_buttons.retry = retry
+        content[#content + 1] = retry
+        content[#content + 1] = VerticalSpan:new{ width = sc(14) }
+    end
+    local back = UI.BigButton:new{
+        width = bw, height = bh, title = "换个主题",
+        font_name = self.font_name, bold = true,
+        callback = function()
+            close_summary()
+            self:onClose()
+        end,
+    }
+    self._summary_buttons.back = back
+    content[#content + 1] = back
+
+    self._summary_dialog = FrameContainer:new{
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        width = W,
+        height = H,
+        CenterContainer:new{
+            dimen = Geom:new{ w = W, h = H },
+            content,
+        },
     }
     UIManager:show(self._summary_dialog)
 end
@@ -671,11 +752,12 @@ function QuizScreen:renderGame(q, max_w, max_h)
             local idx = r * cols + c + 1
             if cells[idx] ~= nil then
                 local cell_idx = idx
+                local cell_label = Game.cellLabel(cells[idx])
                 row[#row + 1] = GameCell:new{
                     width = cell_w,
                     height = cell_h,
-                    label = Game.cellLabel(cells[idx]),
-                    icon_key = g.pic and tostring(cells[idx]) or nil,
+                    label = cell_label,
+                    icon_key = g.pic and cell_label or nil,
                     state = Game.cellState(st, idx),
                     font_name = self.font_name,
                     on_tap = function()
@@ -953,15 +1035,37 @@ function QuizScreen:rebuild(skip_dirty)
     local gap = sc(16)
     if self._feedback then
         local next_title = self.session:isFinished() and "完成啦 · 看成绩" or "继续下一题 →"
+        local fb = self._feedback
+        local listen_key = self:feedbackAudioKey(q, fb and fb.right_text)
+        local total_w = math.min(max_w, math.floor(W * 0.82))
         local btn = UI.BigButton:new{
-            width = math.min(max_w, math.floor(W * 0.82)),
+            width = listen_key and math.floor(total_w * 0.60) or total_w,
             height = bh,
             title = next_title,
             bold = true,
             callback = function() self:advance() end,
         }
         self._continue_btn = btn
-        footer = btn
+        if listen_key then
+            local lbtn = UI.BigButton:new{
+                width = math.floor(total_w * 0.36),
+                height = bh,
+                icon_factory = function(px) return Icons.make("speaker", px) end,
+                title = "再听一遍",
+                font_name = self.font_name,
+                bold = true,
+                callback = function() Audio.play(listen_key) end,
+            }
+            self._feedback_listen_btn = lbtn
+            footer = HorizontalGroup:new{
+                align = "center",
+                lbtn,
+                HorizontalSpan:new{ width = gap },
+                btn,
+            }
+        else
+            footer = btn
+        end
     else
         local ctx = { W = W, max_w = max_w, bh = bh, gap = gap }
         if q and renderer and renderer.footer then

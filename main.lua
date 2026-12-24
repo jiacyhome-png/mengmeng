@@ -35,10 +35,12 @@ local MengmengPlugin = WidgetContainer:extend{
 -- 「3 岁启蒙」模式白名单：只展示适龄的学科与单元（原始数据不变，可随时切回全部）
 local AGE3_MODULE_ORDER = { "qimeng", "shizi", "yingyu", "game" }
 local AGE3_UNITS = {
-    qimeng = { animals = true, fruits = true, count = true, traffic = true, shapes = true,
-        body = true, shadows = true, compare = true, find = true },
+    qimeng = { animals = true, fruits = true, traffic = true, shapes = true, body = true,
+        count = true, count_big = true, match_pic = true, diff_pic = true,
+        shadows = true, compare = true, find = true },
     shizi = { nature = true, body = true, family = true, animals = true, numbers = true },
-    yingyu = { animals = true, fruits = true, numbers = true, body = true, family = true, food = true, traffic = true },
+    yingyu = { animals = true, fruits = true, numbers = true, body = true, family = true,
+        food = true, traffic = true, listen = true },
     game = { spot_num = true, spot_diff = true },
 }
 
@@ -53,6 +55,8 @@ local function loadPrefs()
         round_cap = type(saved.round_cap) == "number" and saved.round_cap or 10,
         onboarded = saved.onboarded == true,
         rest_reminder = saved.rest_reminder ~= false, -- 用眼休息提醒（每 15 分钟），默认开
+        daily_limit = (saved.daily_limit == nil) and 20 or (tonumber(saved.daily_limit) or 0),
+        -- 每日学习时长上限（分钟；0 = 不限），默认 20 分钟
     }
 end
 
@@ -66,6 +70,7 @@ local function savePrefs(prefs)
         round_cap = tonumber(prefs.round_cap) or 10,
         onboarded = prefs.onboarded == true,
         rest_reminder = prefs.rest_reminder ~= false,
+        daily_limit = tonumber(prefs.daily_limit) or 0,
     })
 end
 
@@ -334,6 +339,74 @@ function MengmengPlugin:checkRestReminder(pending_secs, on_rest)
     return true
 end
 
+-- ---------------- 每日学习时长上限 & 首页今日目标 ----------------
+function MengmengPlugin:todayStudySeconds(pending_secs)
+    local e = (self.daily and self.daily[todayKey()]) or {}
+    return (tonumber(e.know) or 0) + math.max(0, tonumber(pending_secs) or 0)
+end
+
+-- 是否达到每日时长上限（prefs.daily_limit 分钟；0 或未设置 = 不限）
+function MengmengPlugin:dailyLimitReached(pending_secs)
+    local lim = tonumber(self.prefs and self.prefs.daily_limit) or 0
+    if lim <= 0 then return false end
+    return self:todayStudySeconds(pending_secs) >= lim * 60
+end
+
+function MengmengPlugin:showDailyLimitDialog(on_ok)
+    local lim = tonumber(self.prefs and self.prefs.daily_limit) or 20
+    local dialog
+    dialog = ButtonDialog:new{
+        title = "今天学得真棒！",
+        text = string.format("今天已经学满 %d 分钟啦！\n小眼睛和脑袋都要休息，明天再来玩吧～", lim),
+        buttons = { { { text = on_ok and "好的，今天到这里" or "知道啦", callback = function()
+            if dialog then UIManager:close(dialog) end
+            if on_ok then on_ok() end
+        end } } },
+    }
+    UIManager:show(dialog)
+end
+
+-- 达到每日上限：弹出提示（每天只弹一次）；返回 true 表示已达上限
+function MengmengPlugin:checkDailyLimit(pending_secs, on_finish)
+    if not self:dailyLimitReached(pending_secs) then return false end
+    local tk = todayKey()
+    if self._limit_notified_day ~= tk then
+        self._limit_notified_day = tk
+        self:showDailyLimitDialog(on_finish)
+    end
+    return true
+end
+
+-- 首页「今日目标 / 连续学习天数」
+function MengmengPlugin:getHomeSummary()
+    local now = os.time()
+    local today = self.daily and self.daily[todayKey(now)]
+    local answered = today and tonumber(today.stage) or 0
+    local cap = self:roundCap()
+    local goal = 8
+    if cap > 0 and cap < 8 then goal = cap end
+    -- 连续学习天数：今天学过从今天算，今天没学从昨天算
+    local streak = 0
+    local today_active = answered > 0 or (today and (tonumber(today.know) or 0) > 0)
+    local start_off = today_active and 0 or 1
+    for i = start_off, start_off + 366 do
+        local key = todayKey(now - i * 86400)
+        local e = self.daily and self.daily[key]
+        if e and ((tonumber(e.stage) or 0) > 0 or (tonumber(e.know) or 0) > 0) then
+            streak = streak + 1
+        else
+            break
+        end
+    end
+    return {
+        today_answered = answered,
+        goal = goal,
+        goal_done = answered >= goal,
+        streak = streak,
+        today_minutes = math.floor(((today and tonumber(today.know) or 0) / 60) + 0.5),
+    }
+end
+
 -- 学科全部题目（不受年龄模式过滤；家长报告用）
 function MengmengPlugin:getAllQuestionsRaw(mod)
     return Registry.getAllQuestions(mod, { shuffle = false })
@@ -381,6 +454,7 @@ function MengmengPlugin:showHome()
         standalone_mode = self.standalone_mode,
         get_summary = function(mod) return self:getStats(mod) end,
         get_rewards = function() return self.rewards end,
+        get_daily = function() return self:getHomeSummary() end,
         on_select_module = function(mod)
             self:showUnitMenu(mod)
         end,
@@ -520,6 +594,13 @@ end
 -- Level 3: Practice Session
 -- ============================================================
 function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_questions)
+    self._limit_blocked = false
+    -- 每日时长上限：到点后不再开新的一轮
+    if self:dailyLimitReached(0) then
+        self._limit_blocked = true
+        self:showDailyLimitDialog(nil)
+        return false
+    end
     local queue = SRS.buildQueue(questions, self.records[mod.id], {
         mode = queue_mode or "unit",
         now = os.time(),
@@ -547,8 +628,13 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
         on_save = function() self:saveProgress(mod.id) end,
         on_answer = function(correct)
             self:recordDailyAnswer(correct)
-            -- 用眼提醒：本轮未落盘的时长也算进今日累计
+            -- 每日时长上限 / 用眼提醒：本轮未落盘的时长也算进今日累计
             local pending = Util.nowSec() - (self._quiz_started or Util.nowSec())
+            if self:checkDailyLimit(pending, function()
+                if self.quiz_screen then self.quiz_screen:onClose() end
+            end) then
+                return
+            end
             self:checkRestReminder(pending, function()
                 if self.quiz_screen then self.quiz_screen:onClose() end
             end)
@@ -567,6 +653,12 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
                 self:launchSession(mod, title .. "（错题巩固）", missed, "all_unit", missed)
             end
         end,
+        on_replay = function()
+            -- 结算页「再玩一轮」：先关掉旧答题屏（会记录本轮时长），再开新会话
+            local old = self.quiz_screen
+            if old then old:onClose() end
+            self:launchSession(mod, title, source_questions or questions, queue_mode, source_questions)
+        end,
         on_open_frontlight = Device:hasFrontlight() and function()
             self:openFrontlightDialog()
         end or nil,
@@ -580,17 +672,21 @@ end
 function MengmengPlugin:startReviewAll(mod)
     local all = self:getAllQuestions(mod)
     if not self:launchSession(mod, mod.name .. " · 今日强化复习", all, "review", all) then
-        local s = SRS.computeStats(all, self.records[mod.id], os.time())
-        self:message(s.seen_count == 0
-            and "还没有学习记录哦，先选一个单元开始吧！"
-            or "今日待复习已全部完成，可以继续学新单元！")
+        if not self._limit_blocked then
+            local s = SRS.computeStats(all, self.records[mod.id], os.time())
+            self:message(s.seen_count == 0
+                and "还没有学习记录哦，先选一个单元开始吧！"
+                or "今日待复习已全部完成，可以继续学新单元！")
+        end
     end
 end
 
 function MengmengPlugin:startMistakes(mod, unit_id, title)
     local qs = unit_id and self:getUnitQuestions(mod, unit_id) or self:getAllQuestions(mod)
     if not self:launchSession(mod, title or (mod.name .. " · 错题强化本"), qs, "mistakes", qs) then
-        self:message("目前没有需要重点强化的错题，真棒！")
+        if not self._limit_blocked then
+            self:message("目前没有需要重点强化的错题，真棒！")
+        end
     end
 end
 
@@ -601,26 +697,30 @@ function MengmengPlugin:onUnitTap(mod, unit_id)
     -- Games are for free replay: never lock a level behind "今日已完成".
     local queue_mode = (mod.id == "game") and "all_unit" or "unit"
     if not self:launchSession(mod, mod.name .. " · " .. unit.title, qs, queue_mode, qs) then
-        self:showUnitDoneDialog(mod, unit_id)
+        if not self._limit_blocked then
+            self:showUnitDoneDialog(mod, unit_id)
+        end
     end
 end
 
 function MengmengPlugin:startAllUnits(mod)
     local all = self:getAllQuestions(mod)
     if not self:launchSession(mod, mod.name .. " · 全部综合", all, "unit", all) then
-        local dialog
-        local function close() UIManager:close(dialog) end
-        dialog = ButtonDialog:new{
-            title = mod.name .. " 今日任务已完成！",
-            buttons = {
-                {{ text = "提前重练全部题", callback = function()
-                    close()
-                    self:launchSession(mod, mod.name .. " · 全部巩固", all, "all_unit", all)
-                end }},
-                {{ text = "返回", callback = close }},
-            },
-        }
-        UIManager:show(dialog)
+        if not self._limit_blocked then
+            local dialog
+            local function close() UIManager:close(dialog) end
+            dialog = ButtonDialog:new{
+                title = mod.name .. " 今日任务已完成！",
+                buttons = {
+                    {{ text = "提前重练全部题", callback = function()
+                        close()
+                        self:launchSession(mod, mod.name .. " · 全部巩固", all, "all_unit", all)
+                    end }},
+                    {{ text = "返回", callback = close }},
+                },
+            }
+            UIManager:show(dialog)
+        end
     end
 end
 

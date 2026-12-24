@@ -78,10 +78,16 @@ local function run()
                     check(#(q.game.pairs or {}) >= 2, "game pairs: " .. q.id)
                     local seen_side = {}
                     for _, p in ipairs(q.game.pairs) do
-                        check(p[1] ~= p[2], "pair must have two distinct sides: " .. tostring(p[1]))
-                        check(not seen_side[p[1]] and not seen_side[p[2]], "ambiguous duplicate pair text: " .. tostring(p[1]))
-                        seen_side[p[1]] = true
-                        seen_side[p[2]] = true
+                        if q.game.pic then
+                            -- 图片记忆配对：两侧是同一图标 key
+                            check(p[1] == p[2], "pic match pair sides equal: " .. tostring(p[1]))
+                            check(type(p[1]) == "string" and p[1] ~= "", "pic match icon key")
+                        else
+                            check(p[1] ~= p[2], "pair must have two distinct sides: " .. tostring(p[1]))
+                            check(not seen_side[p[1]] and not seen_side[p[2]], "ambiguous duplicate pair text: " .. tostring(p[1]))
+                            seen_side[p[1]] = true
+                            seen_side[p[2]] = true
+                        end
                     end
                 else
                     check(#(q.game.cells or {}) >= 4, "game cells: " .. q.id)
@@ -227,6 +233,44 @@ local function run()
     local cat_n = 0
     for _, c in ipairs(f1.game.cells) do if c == "cat" then cat_n = cat_n + 1 end end
     check(cat_n == 3, "find:1 has exactly 3 cat cells")
+
+    local qm_cb = Registry.getUnitQuestions(qimeng_mod, "count_big")
+    check(#qm_cb == 8, "qimeng count_big unit has 8 questions")
+    for _, q in ipairs(qm_cb) do
+        local n = tonumber((tostring(q.visual_icon):gsub("^n", "")))
+        check(n and n >= 6 and n <= 10, "count_big uses dot cards 6..10: " .. q.id)
+        check(q.options[q.answer].icon == q.visual_icon, "count_big answer matches dots: " .. q.id)
+    end
+    local qm_mp = Registry.getUnitQuestions(qimeng_mod, "match_pic")
+    check(#qm_mp == 5, "qimeng match_pic unit has 5 questions")
+    for _, q in ipairs(qm_mp) do
+        check(q.game and q.game.kind == "match" and q.game.pic == true,
+            "match_pic is a picture match: " .. q.id)
+        check(#q.game.pairs == 3, "match_pic has 3 pairs: " .. q.id)
+        for _, p in ipairs(q.game.pairs) do
+            check(p[1] == p[2], "match_pic pair sides equal: " .. tostring(p[1]))
+        end
+    end
+    local qm_dp = Registry.getUnitQuestions(qimeng_mod, "diff_pic")
+    check(#qm_dp == 5, "qimeng diff_pic unit has 5 questions")
+    for _, q in ipairs(qm_dp) do
+        check(q.game and q.game.kind == "spot" and q.game.pic == true,
+            "diff_pic is a picture spot game: " .. q.id)
+        local diff_n = 0
+        for _, c in ipairs(q.game.cells) do
+            if c == q.game.targets[1] then diff_n = diff_n + 1 end
+        end
+        check(diff_n == 1, "diff_pic has exactly one different cell: " .. q.id)
+    end
+
+    local yingyu_mod = mod_by_id(modules, "yingyu")
+    local yy_listen = Registry.getUnitQuestions(yingyu_mod, "listen")
+    check(#yy_listen == 29, "yingyu listen unit has 29 questions, got " .. #yy_listen)
+    for _, q in ipairs(yy_listen) do
+        check(q.kind == "pic_choice" and q.audio and q.audio:find("^yingyu_") ~= nil,
+            "yingyu listen is pic_choice with word audio: " .. q.id)
+        check(q.options[q.answer] ~= nil, "yingyu listen answer in range: " .. q.id)
+    end
     local math_qs = Registry.getUnitQuestions(mod_by_id(modules, "shuxue"), "add")
     check(#math_qs == 45, "10以内加法 45 题")
     local found_sum = false

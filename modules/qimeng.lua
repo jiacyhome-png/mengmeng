@@ -91,18 +91,30 @@ local P_BODY = {
     { icon = "tooth", label = "牙齿" }, { icon = "head", label = "小脑袋" },
 }
 
-local function countQuestions()
-    local targets = { 2, 3, 4, 5, 1, 3, 2, 4 }
+local function countQuestions(unit_id, targets, max_n)
+    unit_id = unit_id or "count"
+    targets = targets or { 2, 3, 4, 5, 1, 3, 2, 4 }
+    max_n = max_n or 5
     local qs = {}
     for i, n in ipairs(targets) do
-        -- 干扰项：相邻的数字（1..5 范围内）
+        -- 干扰项：相邻的数字（1..max_n 范围内）
         local cands = { n }
         local d = 1
         while #cands < 3 do
             local a, b = n - d, n + d
-            if a >= 1 and a <= 5 and #cands < 3 then cands[#cands + 1] = a end
-            if b >= 1 and b <= 5 and #cands < 3 then cands[#cands + 1] = b end
+            if a >= 1 and a <= max_n and #cands < 3 then cands[#cands + 1] = a end
+            if b >= 1 and b <= max_n and #cands < 3 then cands[#cands + 1] = b end
             d = d + 1
+        end
+        if #cands < 3 then
+            for k = 1, max_n do
+                if #cands >= 3 then break end
+                local found = false
+                for _, v in ipairs(cands) do
+                    if v == k then found = true end
+                end
+                if not found then cands[#cands + 1] = k end
+            end
         end
         -- 轮换位置，避免答案总在同一格
         local opts = {}
@@ -116,7 +128,7 @@ local function countQuestions()
             if o.icon == "n" .. n then answer = j end
         end
         qs[#qs + 1] = {
-            id = "qimeng:count:" .. i,
+            id = "qimeng:" .. unit_id .. ":" .. i,
             kind = "pic_choice",
             prompt = "数一数，有几个？",
             say = "数一数，有几个？点出一样的点子卡",
@@ -124,6 +136,60 @@ local function countQuestions()
             explain = string.format("%d 个", n),
             options = opts,
             answer = answer,
+        }
+    end
+    return qs
+end
+
+-- 图片翻牌配对（记忆配对：两张一样的图片是一对，pic = true）
+local function matchPicQuestions()
+    local rounds = {
+        { "cat", "dog", "rabbit" },
+        { "apple", "banana", "orange" },
+        { "car", "bus", "plane" },
+        { "star", "circle", "triangle" },
+        { "fish", "duck", "bird" },
+    }
+    local qs = {}
+    for i, icons in ipairs(rounds) do
+        local pairs_ = {}
+        for _, icon in ipairs(icons) do
+            pairs_[#pairs_ + 1] = { icon, icon }
+        end
+        qs[#qs + 1] = {
+            id = "qimeng:match_pic:" .. i,
+            kind = "game",
+            prompt = "翻牌配对：找出一样的两张",
+            say = "翻一翻卡片，找出一样的两张图片",
+            hint = "记住位置，点开两张一样的图片",
+            explain = "真棒！全部配对成功",
+            game = { kind = "match", pairs = pairs_, max_wrong = 6, pic = true },
+        }
+    end
+    return qs
+end
+
+-- 图片版找不同（6 格里 5 个一样，1 个不一样）
+local function diffPicQuestions()
+    local rounds = {
+        { "cat", "dog" }, { "apple", "banana" }, { "car", "bus" },
+        { "star", "heart" }, { "circle", "square" },
+    }
+    local qs = {}
+    for i, r in ipairs(rounds) do
+        local cells = {}
+        local pos = ((i * 2) % 6) + 1
+        for k = 1, 6 do
+            cells[k] = (k == pos) and r[2] or r[1]
+        end
+        qs[#qs + 1] = {
+            id = "qimeng:diff_pic:" .. i,
+            kind = "game",
+            prompt = "找不同：哪个和别人不一样？",
+            say = "仔细看一看，点出不一样的那个",
+            hint = "点出那个特别的小家伙",
+            explain = "找到啦！真棒",
+            game = { kind = "spot", cells = cells, targets = { r[2] }, max_wrong = 6, pic = true },
         }
     end
     return qs
@@ -273,7 +339,13 @@ local UNITS = {
     { id = "body", title = "认一认 · 身体", icon = "smile",
       build = function() return identifyQuestions("body", P_BODY, { 1, 2, 3, 4, 5, 6, 7, 8 }) end },
     { id = "count", title = "数一数 · 有几个", icon = "tenframe",
-      build = countQuestions },
+      build = function() return countQuestions("count") end },
+    { id = "count_big", title = "数一数 · 6到10", icon = "tenframe",
+      build = function() return countQuestions("count_big", { 6, 7, 8, 9, 10, 6, 8, 10 }, 10) end },
+    { id = "match_pic", title = "翻牌配对 · 找朋友", icon = "cards",
+      build = matchPicQuestions },
+    { id = "diff_pic", title = "找不同 · 谁不一样", icon = "eye",
+      build = diffPicQuestions },
     { id = "shadows", title = "影子配对 · 猜猜是谁", icon = "mystery_box",
       build = shadowQuestions },
     { id = "compare", title = "比一比 · 大小长短", icon = "big",

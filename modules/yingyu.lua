@@ -155,11 +155,79 @@ local EN_ICONS = {
 local UNIT_ICONS = {
     letters = "abc_blocks", animals = "paw", fruits = "apple", colors = "rainbow",
     numbers = "tenframe", body = "smile", family = "house", greetings = "thank",
-    food = "bowl", traffic = "car",
+    food = "bowl", traffic = "car", listen = "speaker",
 }
+
+-- 听音选图（3 岁启蒙）：播放英文单词（复用 yingyu_<word>.mp3），从 3 张图片里点出听到的
+local LISTEN_SPECS = {
+    { unit = "animals", count = 8 },
+    { unit = "fruits", count = 8 },
+    { unit = "numbers", count = 5 },
+    { unit = "traffic", count = 8 },
+}
+
+local function find_unit(id)
+    for _, u in ipairs(UNITS) do
+        if u.id == id then return u end
+    end
+    return nil
+end
+
+local function buildListenQuestions()
+    local qs = {}
+    for _, spec in ipairs(LISTEN_SPECS) do
+        local u = find_unit(spec.unit)
+        if u then
+            for i = 1, math.min(spec.count, #u.items) do
+                local en, cn = u.items[i][1], u.items[i][2]
+                local icon = EN_ICONS[en]
+                if icon then
+                    local opts = { { icon = icon, label = cn } }
+                    local step = 1
+                    while #opts < 3 and step <= #u.items * 2 do
+                        local j = ((i - 1 + step) % #u.items) + 1
+                        local en2, cn2 = u.items[j][1], u.items[j][2]
+                        local ic2 = EN_ICONS[en2]
+                        if j ~= i and ic2 then
+                            local dup = false
+                            for _, o in ipairs(opts) do
+                                if o.icon == ic2 then dup = true end
+                            end
+                            if not dup then opts[#opts + 1] = { icon = ic2, label = cn2 } end
+                        end
+                        step = step + 1
+                    end
+                    local pos = ((i - 1) % #opts) + 1
+                    if pos > 1 then
+                        local t = table.remove(opts, 1)
+                        table.insert(opts, pos, t)
+                    end
+                    local answer = 1
+                    for oi, o in ipairs(opts) do
+                        if o.icon == icon then answer = oi end
+                    end
+                    qs[#qs + 1] = {
+                        id = "yingyu:listen:" .. spec.unit .. ":" .. en,
+                        kind = "pic_choice",
+                        prompt = "听一听，点出听到的图片",
+                        hint = "听清楚单词，再选图片",
+                        audio = "yingyu_" .. en, -- 播放英文单词（已有音频），听音选图
+                        explain = en .. " = " .. cn,
+                        options = opts,
+                        answer = answer,
+                    }
+                end
+            end
+        end
+    end
+    return qs
+end
 
 local function buildQuestions(unit_id)
     local qs = {}
+    if unit_id == nil or unit_id == "all" or unit_id == "listen" then
+        for _, q in ipairs(buildListenQuestions()) do qs[#qs + 1] = q end
+    end
     for _, u in ipairs(UNITS) do
         if unit_id == nil or unit_id == "all" or unit_id == u.id then
             for i, entry in ipairs(u.items) do
@@ -217,6 +285,7 @@ return {
     units = (function()
         local out = {}
         for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
+        out[#out + 1] = { id = "listen", title = "第11关 · 听一听找图片", icon = UNIT_ICONS.listen }
         return out
     end)(),
     getQuestions = function(unit_id) return buildQuestions(unit_id) end,

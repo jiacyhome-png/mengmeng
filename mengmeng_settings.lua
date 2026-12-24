@@ -308,6 +308,21 @@ function Settings.showSettingsDialog(plugin, mod)
             plugin:savePrefs()
             Settings.showSettingsDialog(plugin, mod)
         end }}
+    -- 每日时长上限（循环：20 → 30 → 不限 → 15 → 20）
+    local lim_now = (plugin.prefs.daily_limit == nil) and 20
+        or (tonumber(plugin.prefs.daily_limit) or 0)
+    buttons[#buttons + 1] = {{ text = "每日时长上限：" .. (lim_now <= 0 and "不限" or (lim_now .. " 分钟")),
+        callback = function()
+            close()
+            local choices = { 20, 30, 0, 15 }
+            local next_v = 20
+            for i, v in ipairs(choices) do
+                if v == lim_now then next_v = choices[(i % #choices) + 1]; break end
+            end
+            plugin.prefs.daily_limit = next_v
+            plugin:savePrefs()
+            Settings.showSettingsDialog(plugin, mod)
+        end }}
     -- 用眼休息提醒
     buttons[#buttons + 1] = {{ text = "用眼休息提醒：" .. (plugin.prefs.rest_reminder == false and "关" or "每 15 分钟"),
         callback = function()
@@ -355,6 +370,7 @@ function Settings.showSettingsDialog(plugin, mod)
             .. "• 左上角 ↩ 可撤销上一题，长按单元可重置该单元进度。\n"
             .. "• 题目可自动朗读（需先在系统设置连接蓝牙音响）；\n"
             .. "• 每学 15 分钟会提醒宝宝休息眼睛（设置里可关闭）；\n"
+            .. "• 每日默认最多学 20 分钟，到点会提示明天再来（设置里可调 15/20/30 或关闭）；\n"
             .. " 3 岁宝宝建议在「左上角菜单」开启「3 岁启蒙」模式。\n\n"
             .. "【扩展新学科】\n"
             .. "在 modules/ 下新增一个 .lua 文件并返回模块表即可，\n"

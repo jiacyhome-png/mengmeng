@@ -202,11 +202,24 @@ for _, mod in ipairs(modules) do
                         if trim(l) == "" or trim(r) == "" then
                             issue("HIGH", where, "配对 " .. pi .. " 有空文本")
                         end
-                        if l == r then issue("HIGH", where, "配对左右相同: " .. l) end
-                        if seenL[l] then issue("MED", where, "配对左侧重复: " .. l) end
-                        if seenR[r] then issue("MED", where, "配对右侧重复: " .. r) end
-                        seenL[l], seenR[r] = true, true
-                        scanBadText(where, l); scanBadText(where, r)
+                        if g.pic then
+                            -- 图片记忆配对：两侧是同一图标 key（记位置找相同）
+                            if l ~= r then
+                                issue("HIGH", where, "图片配对两侧应相同图标: " .. l .. " / " .. r)
+                            end
+                            local f = io.open(plugin_path .. "/images/" .. l .. ".png", "rb")
+                            if not f then
+                                issue("HIGH", where, "图片配对图标不存在: " .. l)
+                            else
+                                f:close()
+                            end
+                        else
+                            if l == r then issue("HIGH", where, "配对左右相同: " .. l) end
+                            if seenL[l] then issue("MED", where, "配对左侧重复: " .. l) end
+                            if seenR[r] then issue("MED", where, "配对右侧重复: " .. r) end
+                            seenL[l], seenR[r] = true, true
+                            scanBadText(where, l); scanBadText(where, r)
+                        end
                     end
                     w(string.format("[%s] %s (翻牌 %d 对)", q.id, q.prompt, #pairs_))
                     for pi, p in ipairs(pairs_) do

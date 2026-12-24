@@ -36,6 +36,7 @@ local MengmengHomeScreen = InputContainer:extend{
     suppress_close_refresh = false,
     get_summary = nil,
     get_rewards = nil,
+    get_daily = nil, -- 返回 { today_answered, goal, goal_done, streak } 用于首页今日目标条
     on_select_module = nil,
     on_open_settings = nil,
     on_close = nil,
@@ -106,13 +107,44 @@ function MengmengHomeScreen:rebuild(skip_dirty)
     local body_h = math.max(240, H - title_bar:getHeight())
     local margin = math.floor(W * 0.05)
     local content_w = W - margin * 2
+
+    -- 今日目标 + 连续学习天数（家长设置的每日目标：完成 1 轮，最多 8 题）
+    local daily = self.get_daily and self.get_daily() or nil
+    local daily_widget = nil
+    if daily then
+        local answered = math.max(0, tonumber(daily.today_answered) or 0)
+        local goal = math.max(1, tonumber(daily.goal) or 8)
+        local streak = math.max(0, tonumber(daily.streak) or 0)
+        local done = answered >= goal
+        local line1 = done
+            and string.format("今日目标：%d / %d 题 · 完成啦 ✓", goal, goal)
+            or string.format("今日目标：%d / %d 题", answered, goal)
+        local line2 = done
+            and string.format("真棒！已连续学习 %d 天", streak)
+            or string.format("已连续学习 %d 天 · 完成一轮就达标", streak)
+        daily_widget = VerticalGroup:new{
+            align = "center",
+            UI.makeFittedText(line1, font_name, math.floor(Screen:scaleBySize(24)), content_w,
+                math.floor(Screen:scaleBySize(40)), { bold = true, fgcolor = Blitbuffer.COLOR_BLACK }),
+            UI.ProgressTrack:new{
+                width = math.floor(content_w * 0.86),
+                height = math.floor(Screen:scaleBySize(12)),
+                ratio = math.min(1, answered / goal),
+            },
+            VerticalSpan:new{ width = Screen:scaleBySize(6) },
+            UI.makeFittedText(line2, "cfont", math.floor(Screen:scaleBySize(18)), content_w,
+                math.floor(Screen:scaleBySize(32)), { fgcolor = Blitbuffer.COLOR_DARK_GRAY }),
+        }
+    end
+
     local is_landscape = W > H
     local cols = is_landscape and 3 or 2
     local rows = math.max(1, math.ceil(#self.modules / cols))
     local gap = math.floor(Screen:scaleBySize(16))
     local card_w = math.floor((content_w - gap * (cols - 1)) / cols)
+    local daily_extra = daily_widget and (Screen:scaleBySize(110) + gap) or 0
     local card_h = math.min(
-        math.floor((body_h - gap * (rows + 1) - Screen:scaleBySize(40)) / rows),
+        math.floor((body_h - gap * (rows + 1) - Screen:scaleBySize(40) - daily_extra) / rows),
         math.floor(Screen:scaleBySize(185))
     )
     card_h = math.max(card_h, math.floor(Screen:scaleBySize(105)))
@@ -150,13 +182,15 @@ function MengmengHomeScreen:rebuild(skip_dirty)
         max_width = content_w,
     }
 
-    local body = VerticalGroup:new{
-        align = "center",
-        VerticalSpan:new{ width = gap },
-        grid_rows,
-        VerticalSpan:new{ width = Screen:scaleBySize(18) },
-        tip,
-    }
+    local body = VerticalGroup:new{ align = "center" }
+    body[#body + 1] = VerticalSpan:new{ width = gap }
+    if daily_widget then
+        body[#body + 1] = daily_widget
+        body[#body + 1] = VerticalSpan:new{ width = gap }
+    end
+    body[#body + 1] = grid_rows
+    body[#body + 1] = VerticalSpan:new{ width = Screen:scaleBySize(18) }
+    body[#body + 1] = tip
 
     self[1] = FrameContainer:new{
         bordersize = 0,

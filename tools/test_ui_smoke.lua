@@ -1153,14 +1153,14 @@ local function run()
         for _, m in ipairs(Plugin.visibleModules(fake3)) do ids[#ids + 1] = m.id end
         check(table.concat(ids, ",") == "qimeng,shizi,yingyu,game",
             "age3 modules = " .. table.concat(ids, ","))
-        check(#Plugin.visibleUnits(fake3, mb.qimeng) == 9, "age3 shows 9 qimeng units")
-        check(#Plugin.getAllQuestions(fake3, mb.qimeng) == 66, "age3 qimeng questions = 66")
+        check(#Plugin.visibleUnits(fake3, mb.qimeng) == 12, "age3 shows 12 qimeng units")
+        check(#Plugin.getAllQuestions(fake3, mb.qimeng) == 84, "age3 qimeng questions = 84")
         local uids = {}
         for _, u in ipairs(Plugin.visibleUnits(fake3, mb.shizi)) do uids[#uids + 1] = u.id end
         check(table.concat(uids, ",") == "nature,body,family,animals,numbers",
             "age3 shizi units = " .. table.concat(uids, ","))
         check(#Plugin.visibleUnits(fake3, mb.yuwen) == 0, "age3 hides yuwen units")
-        check(#Plugin.visibleUnits(fake3, mb.yingyu) == 7, "age3 shows 7 yingyu units")
+        check(#Plugin.visibleUnits(fake3, mb.yingyu) == 8, "age3 shows 8 yingyu units (incl. listen)")
         check(#Plugin.visibleUnits(fake3, mb.game) == 2, "age3 shows 2 game units")
         local sq = Plugin.getAllQuestions(fake3, mb.shizi)
         check(#sq == 96, "age3 shizi question count = 96, got " .. #sq)
@@ -1450,6 +1450,294 @@ local function run()
             and (fs._game_state.done == true or fs._game_state.show_all == true),
             "tapping all cat pics wins the game")
         print("[PASS] UI-21. Compare (scaled options) & picture spot game verified")
+    end
+
+    -- 22. 反馈页「再听一遍」：识字题 + 英语中译英题（读正确答案英文）
+    do
+        audio_cmds = {}
+        local aq = {
+            id = "audio:r1", kind = "flashcard", prompt = "虎", hint = "老虎",
+            explain = "虎（老虎）", visual = { grid = true }, audio = "shizi_虎",
+        }
+        local as = makeQuizScreen({ aq }, "feedback listen", { auto_audio = false })
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(as)) do
+            if type(b.title) == "string" and b.title:find("认识", 1, true) then tapNode(b); break end
+        end
+        check(as._feedback ~= nil, "flashcard answered")
+        local lbtn
+        for _, b in ipairs(collectWidgets(as)) do
+            if b.title == "再听一遍" then lbtn = b end
+        end
+        check(lbtn ~= nil, "feedback shows 再听一遍 button")
+        audio_cmds = {}
+        tapNode(lbtn)
+        local lp = last_audio_play()
+        check(lp ~= nil and lp:find("shizi_虎%.mp3") ~= nil, "再听一遍 plays the question audio")
+
+        -- 英语 :en 题（题干不读音）答完后读正确答案英文
+        audio_cmds = {}
+        local eq = {
+            id = "yingyu:animals:cat:en", kind = "choice",
+            prompt = "「猫」的英文是？", options = { "cat", "dog", "bird" }, answer = 1,
+            explain = "猫 = cat", icon = "cat",
+        }
+        local es = makeQuizScreen({ eq }, "en feedback", { auto_audio = false })
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(es)) do
+            if b.title == "cat" then tapNode(b) end
+        end
+        check(es._feedback ~= nil and es._feedback.correct == true, "english :en answered")
+        local elbtn
+        for _, b in ipairs(collectWidgets(es)) do
+            if b.title == "再听一遍" then elbtn = b end
+        end
+        check(elbtn ~= nil, "english :en feedback shows 再听一遍")
+        audio_cmds = {}
+        tapNode(elbtn)
+        local elp = last_audio_play()
+        check(elp ~= nil and elp:find("yingyu_cat%.mp3") ~= nil,
+            "english :en 再听一遍 plays the correct word audio")
+
+        -- sound off: no 再听一遍 button
+        local off = makeQuizScreen({ aq }, "off", { auto_audio = false, sound_enabled = false })
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(off)) do
+            if type(b.title) == "string" and b.title:find("认识", 1, true) then tapNode(b); break end
+        end
+        for _, b in ipairs(collectWidgets(off)) do
+            check(b.title ~= "再听一遍", "no 再听一遍 when sound disabled")
+        end
+        print("[PASS] UI-22. Feedback 再听一遍 button (shizi + english answer audio) verified")
+    end
+
+    -- 23. 每日时长上限：到达上限提示一次，不再开新的一轮
+    do
+        local Plugin = require("main")
+        local today = os.date("%Y-%m-%d")
+        local fake_l = {
+            prefs = { shuffle_new = false, age_mode = "all", daily_limit = 20, rest_reminder = true },
+            records = {}, modules = {},
+            daily = { [today] = { id = today, stage = 30, seen = 27, know = 1100, unknow = 0,
+                streak = 0, lapsed = false, last_time = os.time(), due_time = 0 } },
+        }
+        setmetatable(fake_l, { __index = Plugin })
+        check(Plugin.dailyLimitReached(fake_l, 0) == false, "19 min: under the 20-min limit")
+        check(Plugin.dailyLimitReached(fake_l, 100) == true, "19 min + 100s pending reaches 20 min")
+        shown_widgets = {}
+        local finished = 0
+        check(Plugin.checkDailyLimit(fake_l, 100, function() finished = finished + 1 end) == true,
+            "checkDailyLimit reports limit reached")
+        check(#shown_widgets == 1, "daily-limit dialog shown once")
+        local dlg = shown_widgets[1]
+        check(tostring(dlg.text):find("20 分钟", 1, true) ~= nil, "dialog mentions 20 分钟")
+        local btn = dlg.buttons[1][1]
+        check(btn.text == "好的，今天到这里", "in-session limit dialog offers finish button")
+        btn.callback()
+        check(finished == 1, "finish button triggers on_finish")
+        shown_widgets = {}
+        check(Plugin.checkDailyLimit(fake_l, 100, function() end) == true, "still over limit")
+        check(#shown_widgets == 0, "limit dialog not repeated on the same day")
+        -- limit 0 = unlimited
+        fake_l.prefs.daily_limit = 0
+        check(Plugin.dailyLimitReached(fake_l, 99999) == false, "daily_limit=0 means unlimited")
+        print("[PASS] UI-23. Daily study-time limit (20 min default, once per day) verified")
+    end
+
+    -- 24. 首页今日目标 + 连续学习天数
+    do
+        local Plugin = require("main")
+        local now = os.time()
+        local function dkey(off) return os.date("%Y-%m-%d", now - off * 86400) end
+        local fake_h = {
+            prefs = { shuffle_new = false, age_mode = "all", round_cap = 10 },
+            records = {}, modules = {},
+            daily = {
+                [dkey(0)] = { id = dkey(0), stage = 3, seen = 3, know = 200, unknow = 0,
+                    streak = 0, lapsed = false, last_time = now, due_time = 0 },
+                [dkey(1)] = { id = dkey(1), stage = 2, seen = 2, know = 60, unknow = 0,
+                    streak = 0, lapsed = false, last_time = now - 86400, due_time = 0 },
+                [dkey(2)] = { id = dkey(2), stage = 0, seen = 0, know = 90, unknow = 0,
+                    streak = 0, lapsed = false, last_time = now - 2 * 86400, due_time = 0 },
+                [dkey(4)] = { id = dkey(4), stage = 5, seen = 5, know = 0, unknow = 0,
+                    streak = 0, lapsed = false, last_time = now - 4 * 86400, due_time = 0 },
+            },
+        }
+        setmetatable(fake_h, { __index = Plugin })
+        local hs = Plugin.getHomeSummary(fake_h)
+        check(hs.today_answered == 3 and hs.goal == 8 and hs.goal_done == false,
+            "home summary: today 3 / goal 8")
+        check(hs.streak == 3, "streak counts today + 2 active previous days, got " .. tostring(hs.streak))
+        fake_h.daily[dkey(0)].stage = 8
+        local hs2 = Plugin.getHomeSummary(fake_h)
+        check(hs2.goal_done == true, "goal reached at 8 answers today")
+        fake_h.prefs.round_cap = 6
+        check(Plugin.getHomeSummary(fake_h).goal == 6, "goal follows small round cap")
+        -- today inactive -> streak counts from yesterday
+        fake_h.daily[dkey(0)] = nil
+        local hs3 = Plugin.getHomeSummary(fake_h)
+        check(hs3.streak == 2 and hs3.today_answered == 0, "no study today -> streak from yesterday")
+        check(hs3.goal_done == false, "no study today -> goal not done")
+
+        -- HomeScreen renders the goal text
+        local hs_screen = HomeScreen:new{
+            modules = { { id = "shizi", name = "识字", badge = "字", icon = "book", desc = "大字认读",
+                order = 10, units = {}, getQuestions = function() return {} end } },
+            prefs = {},
+            get_summary = function()
+                return { due_count = 0, total = 0, seen_count = 0, mastered_count = 0 }
+            end,
+            get_rewards = function() return nil end,
+            get_daily = function()
+                return { today_answered = 3, goal = 8, goal_done = false, streak = 2 }
+            end,
+            on_select_module = function() end,
+            on_open_settings = function() end,
+            on_close = function() end,
+        }
+        local _, _, htexts = collectWidgets(hs_screen)
+        local joined = table.concat(htexts, " | ")
+        check(joined:find("今日目标：3 / 8 题", 1, true) ~= nil, "home shows goal progress: " .. joined)
+        check(joined:find("已连续学习 2 天", 1, true) ~= nil, "home shows streak days")
+        print("[PASS] UI-24. Home daily goal + streak summary verified")
+    end
+
+    -- 25. 结算页视觉化：大星星 + 再玩一轮 / 只练错题 / 换个主题
+    do
+        local q1 = { id = "sum:1", kind = "choice", prompt = "1+1=?",
+            options = { "2", "3" }, answer = 1, explain = "2" }
+        local q2 = { id = "sum:2", kind = "choice", prompt = "2+2=?",
+            options = { "4", "5" }, answer = 1, explain = "4" }
+        local replay_n, close_n, retry_n = 0, 0, 0
+        local function tapAdvance(screen)
+            fake_now = fake_now + 1
+            for _, b in ipairs(collectWidgets(screen)) do
+                if type(b.title) == "string"
+                    and (b.title:find("继续", 1, true) or b.title:find("看成绩", 1, true)) then
+                    tapNode(b)
+                    return true
+                end
+            end
+            return false
+        end
+        local ss = makeQuizScreen({ q1, q2 }, "summary", {}, {
+            on_replay = function() replay_n = replay_n + 1 end,
+            on_close = function() close_n = close_n + 1 end,
+            on_retry_missed = function() retry_n = retry_n + 1 end,
+        })
+        -- q1 wrong -> in-session retry; q2 correct; then answer retry q1 correctly -> summary
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(ss)) do
+            if b.title == "3" then tapNode(b) end
+        end
+        check(tapAdvance(ss), "q1 feedback advanced")
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(ss)) do
+            if b.title == "4" then tapNode(b) end
+        end
+        check(tapAdvance(ss), "q2 feedback advanced")
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(ss)) do
+            if b.title == "2" then tapNode(b) end
+        end
+        check(tapAdvance(ss), "retry feedback advanced")
+        check(ss._summary_dialog ~= nil, "summary overlay created after last question")
+        local overlay = ss._summary_dialog
+        local star_icon = findWidget(overlay, function(w)
+            return type(w.file) == "string" and w.file:find("star%.png") ~= nil
+        end)
+        check(star_icon ~= nil, "summary overlay shows star icons")
+        local _, _, stexts = collectWidgets(overlay)
+        local stj = table.concat(stexts, " | ")
+        check(stj:find("练习完成", 1, true) ~= nil, "summary shows completion title")
+        local sbtns = {}
+        for _, b in ipairs(collectWidgets(overlay)) do
+            if type(b.title) == "string" then sbtns[b.title] = b end
+        end
+        check(sbtns["再玩一轮"] ~= nil, "summary has 再玩一轮 button")
+        check(sbtns["只练错题（1题）"] ~= nil, "summary has 只练错题 button")
+        check(sbtns["换个主题"] ~= nil, "summary has 换个主题 button")
+        tapNode(sbtns["再玩一轮"])
+        check(replay_n == 1 and ss._summary_dialog == nil, "再玩一轮 invokes on_replay and closes overlay")
+        -- "换个主题" closes the quiz screen
+        local ss2 = makeQuizScreen({ q1 }, "summary2", {}, {
+            on_replay = function() end,
+            on_close = function() close_n = close_n + 1 end,
+        })
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(ss2)) do
+            if b.title == "2" then tapNode(b) end
+        end
+        check(tapAdvance(ss2), "single-question feedback advanced")
+        check(ss2._summary_dialog ~= nil, "single-question summary overlay created")
+        for _, b in ipairs(collectWidgets(ss2._summary_dialog)) do
+            if b.title == "换个主题" then tapNode(b) end
+        end
+        check(ss2._closed == true and close_n == 1, "换个主题 closes the quiz screen")
+        print("[PASS] UI-25. Visual summary overlay (stars + replay / retry / back) verified")
+    end
+
+    -- 26. 图片翻牌配对 & 图片版找不同
+    do
+        local qm = {
+            id = "qimeng:match_pic:1", kind = "game",
+            prompt = "翻牌配对：找出一样的两张", hint = "记住位置",
+            audio = "qimeng_match_pic_1",
+            game = { kind = "match", pairs = {
+                { "cat", "cat" }, { "dog", "dog" }, { "rabbit", "rabbit" } },
+                max_wrong = 6, pic = true },
+        }
+        local ms = makeQuizScreen({ qm }, "pic match", { auto_audio = false })
+        local _, cells = collectWidgets(ms)
+        check(#cells == 6, "pic match renders 6 cards, got " .. #cells)
+        local hidden_ok = true
+        for _, c in ipairs(cells) do
+            if c.icon_key == nil or c.state ~= "hidden" then hidden_ok = false end
+        end
+        check(hidden_ok, "pic match cards start hidden with icon_key set")
+        -- find pairs by label and flip them
+        for _, icon in ipairs({ "cat", "dog", "rabbit" }) do
+            local _, cur = collectWidgets(ms)
+            local idxs = {}
+            for i, c in ipairs(cur) do
+                if c.label == icon then idxs[#idxs + 1] = i end
+            end
+            check(#idxs == 2, "two " .. icon .. " cards present")
+            fake_now = fake_now + 1
+            tapNode(cur[idxs[1]])
+            fake_now = fake_now + 1
+            local _, cur2 = collectWidgets(ms)
+            tapNode(cur2[idxs[2]])
+            fake_now = fake_now + 1
+        end
+        check(ms._game_state ~= nil
+            and (ms._game_state.done == true or ms._game_state.show_all == true
+                or ms._game_state.total_pairs == 3 and ms._game_state.matched[1]),
+            "flipping all matching picture pairs completes the game")
+
+        local qd = {
+            id = "qimeng:diff_pic:1", kind = "game",
+            prompt = "找不同：哪个和别人不一样？", hint = "点出那个特别的小家伙",
+            audio = "qimeng_diff_pic_1",
+            game = { kind = "spot", cells = { "cat", "cat", "cat", "dog", "cat", "cat" },
+                targets = { "dog" }, max_wrong = 6, pic = true },
+        }
+        local ds = makeQuizScreen({ qd }, "pic diff", { auto_audio = false })
+        local _, dcells = collectWidgets(ds)
+        check(#dcells == 6, "pic diff renders 6 picture cells")
+        local icons_n = 0
+        for _, c in ipairs(dcells) do
+            if c.icon_key and c.icon_key ~= "" then icons_n = icons_n + 1 end
+        end
+        check(icons_n == 6, "pic diff cells draw icons")
+        fake_now = fake_now + 1
+        for _, c in ipairs(dcells) do
+            if c.icon_key == "dog" then tapNode(c); break end
+        end
+        check(ds._game_state ~= nil
+            and (ds._game_state.done == true or ds._game_state.show_all == true),
+            "tapping the different picture completes pic diff")
+        print("[PASS] UI-26. Picture memory match & picture spot-diff verified")
     end
 
     print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))
