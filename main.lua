@@ -31,11 +31,24 @@ local MengmengPlugin = WidgetContainer:extend{
     is_doc_only = false,
 }
 
+-- 「3 岁启蒙」模式白名单：只展示适龄的学科与单元（原始数据不变，可随时切回全部）
+local AGE3_MODULE_ORDER = { "shizi", "yingyu", "game" }
+local AGE3_UNITS = {
+    shizi = { nature = true, body = true, family = true, animals = true, numbers = true },
+    yingyu = { animals = true, fruits = true, numbers = true, body = true, family = true, food = true, traffic = true },
+    game = { spot_num = true, spot_diff = true },
+}
+
 local function loadPrefs()
     local saved = G_reader_settings:readSetting(PREFS_KEY) or {}
     return {
         shuffle_new = saved.shuffle_new == true,
         font_name = saved.font_name or nil,
+        sound_enabled = saved.sound_enabled ~= false,  -- 默认开
+        auto_audio = saved.auto_audio ~= false,        -- 默认开
+        age_mode = saved.age_mode == "age3" and "age3" or "all",
+        round_cap = type(saved.round_cap) == "number" and saved.round_cap or 10,
+        onboarded = saved.onboarded == true,
     }
 end
 
@@ -43,6 +56,11 @@ local function savePrefs(prefs)
     G_reader_settings:saveSetting(PREFS_KEY, {
         shuffle_new = prefs.shuffle_new == true,
         font_name = prefs.font_name,
+        sound_enabled = prefs.sound_enabled ~= false,
+        auto_audio = prefs.auto_audio ~= false,
+        age_mode = prefs.age_mode == "age3" and "age3" or "all",
+        round_cap = tonumber(prefs.round_cap) or 10,
+        onboarded = prefs.onboarded == true,
     })
 end
 
@@ -180,11 +198,64 @@ function MengmengPlugin:saveRewards()
     self.reward_store:save(recs, "rewards")
 end
 
+-- ---- 适龄模式（3 岁启蒙）辅助 ----
+function MengmengPlugin:isAge3()
+    return self.prefs ~= nil and self.prefs.age_mode == "age3"
+end
+
+-- 当前模式下可见的学科列表：age3 走白名单，否则全部
+function MengmengPlugin:visibleModules()
+    if not self:isAge3() then return self.modules end
+    local by_id = {}
+    for _, m in ipairs(self.modules) do by_id[m.id] = m end
+    local out = {}
+    for _, id in ipairs(AGE3_MODULE_ORDER) do
+        if by_id[id] then out[#out + 1] = by_id[id] end
+    end
+    return out
+end
+
+-- 当前模式下可见的单元列表（age3 白名单之外返回空表）
+function MengmengPlugin:visibleUnits(mod)
+    local units = (mod and mod.units) or {}
+    if not self:isAge3() then return units end
+    local wl = AGE3_UNITS[mod.id]
+    if not wl then return {} end
+    local out = {}
+    for _, u in ipairs(units) do
+        if wl[u.id] then out[#out + 1] = u end
+    end
+    return out
+end
+
+-- 一轮最多几题（0 = 不限）；3 岁模式最多 8 题
+function MengmengPlugin:roundCap()
+    local cap = tonumber(self.prefs and self.prefs.round_cap) or 10
+    if cap < 0 then cap = 0 end
+    if self:isAge3() and (cap == 0 or cap > 8) then cap = 8 end
+    return cap
+end
+
 function MengmengPlugin:getAllQuestions(mod)
-    return Registry.getAllQuestions(mod, { shuffle = self.prefs.shuffle_new })
+    if not self:isAge3() then
+        return Registry.getAllQuestions(mod, { shuffle = self.prefs.shuffle_new })
+    end
+    local out = {}
+    for _, u in ipairs(self:visibleUnits(mod)) do
+        local qs = Registry.getUnitQuestions(mod, u.id, { shuffle = self.prefs.shuffle_new })
+        for _, q in ipairs(qs) do out[#out + 1] = q end
+    end
+    return out
 end
 
 function MengmengPlugin:getUnitQuestions(mod, unit_id)
+    if self:isAge3() then
+        local visible = false
+        for _, u in ipairs(self:visibleUnits(mod)) do
+            if u.id == unit_id then visible = true; break end
+        end
+        if not visible then return {} end
+    end
     return Registry.getUnitQuestions(mod, unit_id, { shuffle = self.prefs.shuffle_new })
 end
 
@@ -197,12 +268,12 @@ end
 -- ============================================================
 function MengmengPlugin:showHome()
     if self.home_screen then return end
-    for _, mod in ipairs(self.modules) do
+    for _, mod in ipairs(self:visibleModules()) do
         if not self.records[mod.id] and not self:ensureLoaded(mod.id) then return end
     end
     local home
     home = HomeScreen:new{
-        modules = self.modules,
+        modules = self:visibleModules(),
         prefs = self.prefs,
         standalone_mode = self.standalone_mode,
         get_summary = function(mod) return self:getStats(mod) end,
@@ -211,7 +282,7 @@ function MengmengPlugin:showHome()
             self:showUnitMenu(mod)
         end,
         on_open_settings = function()
-            self:showSettingsDialog(nil)
+            self:openSettingsGuarded(nil)
         end,
         on_close = function()
             if self.home_screen == home then self.home_screen = nil end
@@ -223,10 +294,18 @@ function MengmengPlugin:showHome()
     }
     self.home_screen = home
     UIManager:show(home)
+    -- 首次使用：给家长的一页说明（只弹一次）
+    if not self.prefs.onboarded then
+        Settings.showOnboarding(self)
+    end
 end
 
 function MengmengPlugin:refreshHomeScreen()
-    if self.home_screen then self.home_screen:refresh() end
+    if self.home_screen then
+        -- 切换年龄模式后首页可见模块会变，刷新前先同步列表
+        self.home_screen.modules = self:visibleModules()
+        self.home_screen:refresh()
+    end
 end
 
 -- ============================================================
@@ -274,7 +353,7 @@ function MengmengPlugin:buildUnitEntries(mod)
         },
     }
     local units = {}
-    for _, unit in ipairs(mod.units) do
+    for _, unit in ipairs(self:visibleUnits(mod)) do
         local u_qs = self:getUnitQuestions(mod, unit.id)
         local u_stats = SRS.computeStats(u_qs, recs, now)
         units[#units + 1] = {
@@ -309,7 +388,7 @@ function MengmengPlugin:showUnitMenu(mod)
     screen = UnitScreen:new{
         entries = self:buildUnitEntries(mod),
         font_name = UI.getCjkFont(self.prefs and self.prefs.font_name),
-        on_open_settings = function() self:showSettingsDialog(mod) end,
+        on_open_settings = function() self:openSettingsGuarded(mod) end,
         on_close = function()
             if self.unit_screen == screen then
                 self.unit_screen = nil
@@ -344,6 +423,13 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
         shuffle_new = self.prefs.shuffle_new,
     })
     if #queue == 0 then return false end
+    -- 每轮题量上限（3 岁模式最多 8 题；round_cap=0 表示不限）
+    local cap = self:roundCap()
+    if cap > 0 and #queue > cap then
+        local trimmed = {}
+        for i = 1, cap do trimmed[i] = queue[i] end
+        queue = trimmed
+    end
     local session = SRS.Session.new{
         title = title,
         records = self.records[mod.id],
@@ -496,6 +582,13 @@ end
 
 function MengmengPlugin:showSettingsDialog(mod)
     return Settings.showSettingsDialog(self, mod)
+end
+
+-- 设置入口加家长验证（防宝宝误入）
+function MengmengPlugin:openSettingsGuarded(mod)
+    return Settings.showParentGate(self, function()
+        self:showSettingsDialog(mod)
+    end)
 end
 
 return MengmengPlugin

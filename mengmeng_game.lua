@@ -44,8 +44,10 @@ function Game.isFlipped(flips, idx)
     return false
 end
 
--- 新建一局的状态表（含洗牌/目标统计等初始化）
-function Game.new(question)
+-- 新建一局的状态表（含洗牌/目标统计等初始化）。
+-- opts.max_wrong 可覆盖题目自带的失误上限（如 3 岁模式放宽到 6）。
+function Game.new(question, opts)
+    opts = opts or {}
     local g = (question and question.game) or {}
     local kind = g.kind or "spot"
     local st = {
@@ -59,7 +61,7 @@ function Game.new(question)
         wrong = 0,
         done = false,
         lock = false,
-        max_wrong = g.max_wrong or ((kind == "match") and 4 or 3),
+        max_wrong = opts.max_wrong or g.max_wrong or ((kind == "match") and 4 or 3),
         target_sum = g.target_sum or 10,
     }
     if kind == "match" then

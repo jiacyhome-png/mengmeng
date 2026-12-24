@@ -212,6 +212,48 @@ local Rewards = require("mengmeng_rewards")
 local Icons = require("mengmeng_icons")
 Icons.setDir(plugin_path .. "/images")
 
+-- Audio fake: pretend gst-launch + mp3-mad chain is available; record every play command.
+local Audio = require("mengmeng_audio")
+local audio_cmds = {}
+Audio.reset()
+Audio.setDir(plugin_path .. "/audio")
+Audio.setPidFile("/tmp/mm_ui_audio_test.pid")
+Audio._capture = function(cmd)
+    if cmd:find("for e in", 1, true) then
+        return "filesrc mp3parse mad audioconvert audioresample mixersink "
+    end
+    if cmd:find("gst-launch", 1, true) then return "/usr/bin/gst-launch-0.10\n" end
+    if cmd:find("gst-inspect", 1, true) then return "/usr/bin/gst-inspect-0.10\n" end
+    return ""
+end
+Audio._exec = function(cmd) audio_cmds[#audio_cmds + 1] = cmd; return 0 end
+Audio._file_exists = function(p) return type(p) == "string" and p:sub(-4) == ".mp3" end
+Audio._read = function() return nil end
+
+local function last_audio_play()
+    for i = #audio_cmds, 1, -1 do
+        local c = audio_cmds[i]
+        if c:find("gst%-launch") then return c end
+    end
+    return nil
+end
+
+local function findWidget(root, pred)
+    local seen = {}
+    local found
+    local function walk(node)
+        if found or type(node) ~= "table" or seen[node] then return end
+        seen[node] = true
+        if pred(node) then found = node; return end
+        for i = 1, #node do
+            if type(node[i]) == "table" then walk(node[i]) end
+        end
+        if node.frame and not seen[node.frame] then walk(node.frame) end
+    end
+    walk(root)
+    return found
+end
+
 Registry._test_files = { "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
 local all_modules = Registry.load(plugin_path, loadfile)
 
@@ -252,7 +294,7 @@ local function tapNode(node)
     if node.onTapCell then return node:onTapCell() end
 end
 
-local function makeQuizScreen(qs_list, title)
+local function makeQuizScreen(qs_list, title, prefs)
     local session = SRS.Session.new{
         title = title or "smoke",
         records = {},
@@ -260,7 +302,7 @@ local function makeQuizScreen(qs_list, title)
     }
     local screen = QuizScreen:new{
         session = session,
-        prefs = {},
+        prefs = prefs or {},
         rewards_state = Rewards.newState(),
         on_save = function() end,
         on_close = function() end,
@@ -919,6 +961,218 @@ local function run()
     local gempty = UI.buildCardGrid({}, { content_w = 1000, cols = 2, gap = 20, card_h = 10 })
     check(gempty.rows == 1, "empty grid keeps one placeholder row")
     print("[PASS] UI-10. UI.buildCardGrid shared layout helper verified")
+
+    -- 11. Audio entry: autoplay + 听一听 button + feedback voice + off switch
+    do
+        local aq = {
+            id = "audio:1", kind = "flashcard", prompt = "虎", hint = "老虎",
+            explain = "虎（老虎）", visual = { grid = true }, icon = "tiger", audio = "shizi_虎",
+        }
+        local aq2 = {
+            id = "audio:2", kind = "flashcard", prompt = "猫", hint = "小猫",
+            explain = "猫（小猫）", visual = { grid = true }, icon = "cat", audio = "shizi_猫",
+        }
+        audio_cmds = {}
+        local ascreen = makeQuizScreen({ aq, aq2 }, "audio test",
+            { sound_enabled = true, auto_audio = true })
+        local first = last_audio_play()
+        check(first ~= nil, "auto-play launches audio on question show")
+        check(first:find("shizi_虎%.mp3") ~= nil, "auto-play plays the question audio: " .. tostring(first))
+        local plays_before = #audio_cmds
+        ascreen:rebuild(false)
+        check(#audio_cmds == plays_before and last_audio_play() == first,
+            "rebuilding the same question does not replay audio")
+        local listen
+        for _, b in ipairs(collectWidgets(ascreen)) do
+            if b.title == "听一听" then listen = b end
+        end
+        check(listen ~= nil, "flashcard shows 听一听 button")
+        check(type(listen.icon_factory) == "function", "listen button has speaker icon factory")
+        tapNode(listen)
+        local after_listen = last_audio_play()
+        check(#audio_cmds > plays_before and after_listen:find("shizi_虎%.mp3") ~= nil,
+            "tapping 听一听 plays audio")
+        fake_now = fake_now + 1
+        local fb_before = #audio_cmds
+        for _, b in ipairs(collectWidgets(ascreen)) do
+            if type(b.title) == "string" and b.title:find("认识", 1, true) then tapNode(b); break end
+        end
+        check(ascreen._feedback ~= nil, "flashcard answered")
+        local praise = last_audio_play()
+        check(#audio_cmds > fb_before and praise ~= nil
+            and (praise:find("ui_praise_1%.mp3") or praise:find("ui_praise_2%.mp3")),
+            "correct answer plays praise clip: " .. tostring(praise))
+
+        audio_cmds = {}
+        local off_screen = makeQuizScreen({ aq }, "audio off", { sound_enabled = false })
+        for _, b in ipairs(collectWidgets(off_screen)) do
+            check(b.title ~= "听一听", "no listen button when sound disabled")
+        end
+        check(last_audio_play() == nil, "no auto audio when sound disabled")
+
+        audio_cmds = {}
+        local cq2 = {
+            id = "audio:3", kind = "choice", prompt = "「cat」的中文意思是？",
+            options = { "猫", "狗", "鸟" }, answer = 1, explain = "cat = 猫", audio = "yingyu_cat",
+        }
+        local cscreen = makeQuizScreen({ cq2 }, "choice audio", { auto_audio = false })
+        check(last_audio_play() == nil, "auto_audio=false: no autoplay")
+        local clisten
+        for _, b in ipairs(collectWidgets(cscreen)) do
+            if b.title == "听一听" then clisten = b end
+        end
+        check(clisten ~= nil, "choice question shows 听一听 footer button")
+        audio_cmds = {}
+        tapNode(clisten)
+        local cplay = last_audio_play()
+        check(cplay ~= nil and cplay:find("yingyu_cat%.mp3") ~= nil, "choice listen plays its audio")
+        audio_cmds = {}
+        fake_now = fake_now + 1
+        for _, b in ipairs(collectWidgets(cscreen)) do if b.title == "狗" then tapNode(b) end end
+        check(cscreen._feedback ~= nil and cscreen._feedback.correct == false, "wrong choice answered")
+        local oops = last_audio_play()
+        check(oops ~= nil and oops:find("ui_oops_1%.mp3") ~= nil, "wrong answer plays encouragement clip")
+        print("[PASS] UI-11. Audio entry: autoplay + 听一听 buttons + feedback voice + off switch")
+    end
+
+    -- 12. 3 岁启蒙: choice shows 2 options (with correct answer) / all mode keeps all
+    do
+        local q4 = { id = "age:1", kind = "choice", prompt = "1+1=?",
+            options = { "2", "3", "4", "5" }, answer = 1, explain = "1+1=2" }
+        local all_screen = makeQuizScreen({ q4 }, "all mode", { age_mode = "all" })
+        local n_all = 0
+        for _, b in ipairs(collectWidgets(all_screen)) do
+            if type(b.title) == "string" then n_all = n_all + 1 end
+        end
+        check(n_all == 4, "all mode keeps 4 options, got " .. n_all)
+        local a3 = makeQuizScreen({ q4 }, "age3 mode", { age_mode = "age3" })
+        local a3btns = {}
+        for _, b in ipairs(collectWidgets(a3)) do
+            if type(b.title) == "string" then a3btns[#a3btns + 1] = b end
+        end
+        check(#a3btns == 2, "age3 shows 2 options, got " .. #a3btns)
+        local correct_btn
+        for _, b in ipairs(a3btns) do if b.title == "2" then correct_btn = b end end
+        check(correct_btn ~= nil, "age3 options include the correct answer")
+        fake_now = fake_now + 1
+        tapNode(correct_btn)
+        check(a3._feedback ~= nil and a3._feedback.correct == true, "age3 correct option judged correct")
+        print("[PASS] UI-12. 3 岁启蒙 choice shows 2 options (correct answer included)")
+    end
+
+    -- 13. Exit confirmation + undo icon (chevron.left instead of menu)
+    do
+        local eq = { id = "exit:1", kind = "flashcard", prompt = "日", hint = "日出", explain = "日" }
+        local es = makeQuizScreen({ eq }, "exit")
+        local tb = findWidget(es, function(w)
+            return type(w.close_callback) == "function" and w.left_icon ~= nil
+        end)
+        check(tb ~= nil, "title bar widget found")
+        check(tb.left_icon == "chevron.left", "undo uses back-chevron icon, got " .. tostring(tb.left_icon))
+        shown_widgets = {}
+        tb.close_callback()
+        local confirm = shown_widgets[#shown_widgets]
+        check(confirm ~= nil and type(confirm.ok_callback) == "function", "exit asks for confirmation")
+        check(es._closed ~= true, "screen not closed before confirming")
+        confirm.ok_callback()
+        check(es._closed == true, "confirming exit closes the screen")
+        print("[PASS] UI-13. Exit confirmation + undo icon verified")
+    end
+
+    -- 14. Parent gate before settings
+    do
+        local Settings = require("mengmeng_settings")
+        Settings._gate_problem = { a = 2, b = 3 }
+        local msgs2 = {}
+        local gate_p = {
+            message = function(_, t) msgs2[#msgs2 + 1] = t end,
+            prefs = {}, records = {}, modules = {},
+        }
+        local passed = 0
+        shown_widgets = {}
+        Settings.showParentGate(gate_p, function() passed = passed + 1 end)
+        local gate = shown_widgets[#shown_widgets]
+        check(gate ~= nil and type(gate.buttons) == "table", "gate dialog shown")
+        check(tostring(gate.text):find("2 + 3", 1, true) ~= nil, "gate asks 2 + 3")
+        local wrong_btn, right_btn
+        for _, row in ipairs(gate.buttons) do
+            local item = row[1]
+            if item and item.text == "5" then right_btn = item
+            elseif item and item.text ~= "取消" then wrong_btn = item end
+        end
+        check(wrong_btn ~= nil and right_btn ~= nil, "gate offers 3 numeric choices + cancel")
+        wrong_btn.callback()
+        check(passed == 0, "wrong answer does not pass the gate")
+        check(#msgs2 == 1, "wrong answer shows a message")
+        shown_widgets = {}
+        Settings.showParentGate(gate_p, function() passed = passed + 1 end)
+        gate = shown_widgets[#shown_widgets]
+        for _, row in ipairs(gate.buttons) do
+            local item = row[1]
+            if item and item.text == "5" then item.callback() end
+        end
+        check(passed == 1, "correct answer passes the gate")
+        Settings._gate_problem = nil
+        print("[PASS] UI-14. Parent gate blocks wrong answers and passes correct ones")
+    end
+
+    -- 15. First-run parent onboarding
+    do
+        local Settings = require("mengmeng_settings")
+        local saved2 = 0
+        local ob_p = {
+            prefs = { onboarded = false },
+            savePrefs = function() saved2 = saved2 + 1 end,
+        }
+        shown_widgets = {}
+        Settings.showOnboarding(ob_p)
+        local ob = shown_widgets[#shown_widgets]
+        check(ob ~= nil and ob.title == "给家长的话", "onboarding dialog shown")
+        check(tostring(ob.text):find("3 岁启蒙", 1, true) ~= nil, "onboarding mentions 3-year mode")
+        ob.buttons[1][1].callback()
+        check(ob_p.prefs.onboarded == true and saved2 == 1, "onboarding marks onboarded and persists")
+        print("[PASS] UI-15. First-run parent onboarding dialog verified")
+    end
+
+    -- 16. 3 岁启蒙: main.lua visibility filter + round cap
+    do
+        local Plugin = require("main")
+        local mb = {}
+        for _, mod in ipairs(all_modules) do mb[mod.id] = mod end
+        local fake3 = {
+            prefs = { shuffle_new = false, age_mode = "age3", round_cap = 20 },
+            records = {},
+            modules = all_modules,
+        }
+        setmetatable(fake3, { __index = Plugin })
+        local ids = {}
+        for _, m in ipairs(Plugin.visibleModules(fake3)) do ids[#ids + 1] = m.id end
+        check(table.concat(ids, ",") == "shizi,yingyu,game", "age3 modules = " .. table.concat(ids, ","))
+        local uids = {}
+        for _, u in ipairs(Plugin.visibleUnits(fake3, mb.shizi)) do uids[#uids + 1] = u.id end
+        check(table.concat(uids, ",") == "nature,body,family,animals,numbers",
+            "age3 shizi units = " .. table.concat(uids, ","))
+        check(#Plugin.visibleUnits(fake3, mb.yuwen) == 0, "age3 hides yuwen units")
+        check(#Plugin.visibleUnits(fake3, mb.yingyu) == 7, "age3 shows 7 yingyu units")
+        check(#Plugin.visibleUnits(fake3, mb.game) == 2, "age3 shows 2 game units")
+        local sq = Plugin.getAllQuestions(fake3, mb.shizi)
+        check(#sq == 96, "age3 shizi question count = 96, got " .. #sq)
+        check(Plugin.roundCap(fake3) == 8, "age3 caps rounds at 8 even when pref is 20")
+        check(#Plugin.getUnitQuestions(fake3, mb.shizi, "actions") == 0,
+            "age3 hidden unit returns no questions")
+
+        local fakeall = {
+            prefs = { shuffle_new = false, age_mode = "all", round_cap = 20 },
+            records = {},
+            modules = all_modules,
+        }
+        setmetatable(fakeall, { __index = Plugin })
+        check(#Plugin.visibleModules(fakeall) == #all_modules, "all mode shows every module")
+        check(Plugin.roundCap(fakeall) == 20, "all mode honors round_cap")
+        fakeall.prefs.round_cap = 0
+        check(Plugin.roundCap(fakeall) == 0, "round_cap 0 = unlimited")
+        print("[PASS] UI-16. 3 岁启蒙 age mode + round cap verified in main.lua")
+    end
 
     print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))
 end

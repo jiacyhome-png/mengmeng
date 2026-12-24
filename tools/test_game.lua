@@ -176,4 +176,12 @@ do
     check(Game.isFlipped({ 2, 5 }, 5) == true and Game.isFlipped({ 2, 5 }, 3) == false, "isFlipped helper")
 end
 
+-- 9. opts.max_wrong override (3 岁启蒙模式放宽失误上限)
+do
+    local q = { game = { kind = "spot", cells = { "a", "b" }, targets = { "a" }, max_wrong = 3 } }
+    check(Game.new(q).max_wrong == 3, "default max_wrong comes from the question")
+    check(Game.new(q, { max_wrong = 6 }).max_wrong == 6, "opts.max_wrong overrides")
+    check(Game.new(q).max_wrong == 3, "override does not mutate the question")
+end
+
 print(string.format("GAME ALL PASS — %d assertions", asserts))

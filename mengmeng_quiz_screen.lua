@@ -6,6 +6,7 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
 local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
 local Font = require("ui/font")
@@ -25,6 +26,7 @@ local UI = require("mengmeng_ui")
 local Util = require("mengmeng_util")
 local Rewards = require("mengmeng_rewards")
 local Icons = require("mengmeng_icons")
+local Audio = require("mengmeng_audio")
 local Game = require("mengmeng_game")
 local Screen = Device.screen
 
@@ -154,6 +156,63 @@ local function resetTransient(self)
     self._flipped = false
     self._feedback = nil
     self._game_state = nil
+    self._autoplay_qid = nil
+end
+
+-- ============================================================
+-- 音频入口（朗读）：听一听按钮 / 自动朗读 / 反馈语音
+-- ============================================================
+function QuizScreen:soundEnabled()
+    return not (self.prefs and self.prefs.sound_enabled == false)
+end
+
+-- 当前题的朗读音频是否可用（配置开启 + 音频链路可用 + 文件存在）
+function QuizScreen:canPlayAudio(q)
+    if not q or not q.audio then return false end
+    if not self:soundEnabled() then return false end
+    if not Audio.available() then return false end
+    return Audio.resolve(q.audio) ~= nil
+end
+
+-- 大号「听一听」按钮（带喇叭图标）；q 无可用音频时返回 nil
+function QuizScreen:makeListenButton(q, width, height)
+    if not self:canPlayAudio(q) then return nil end
+    local key = q.audio
+    return UI.BigButton:new{
+        width = width,
+        height = height,
+        icon_factory = function(px) return Icons.make("speaker", px) end,
+        title = "听一听",
+        font_name = self.font_name,
+        bold = true,
+        callback = function() Audio.play(key) end,
+    }
+end
+
+-- 进入新题时自动朗读一次（同一题重复 rebuild 不重复播）
+function QuizScreen:autoPlayFor(q)
+    if not q or self._feedback then return end
+    if self.prefs and (self.prefs.auto_audio == false or self.prefs.sound_enabled == false) then
+        return
+    end
+    if not q.audio then return end
+    if self._autoplay_qid == q.id then return end
+    if not Audio.available() then return end
+    self._autoplay_qid = q.id
+    Audio.play(q.audio)
+end
+
+-- 反馈页语音：夸奖 / 鼓励
+function QuizScreen:playFeedbackAudio(correct, reward)
+    if not self:soundEnabled() then return end
+    if not Audio.available() then return end
+    local clip
+    if correct then
+        clip = (reward and (reward.stars_gained or 0) > 1) and "ui_praise_2" or "ui_praise_1"
+    else
+        clip = "ui_oops_1"
+    end
+    Audio.play(clip)
 end
 
 -- Show cheerful feedback first; SRS answer is committed on "继续下一题".
@@ -176,6 +235,8 @@ function QuizScreen:submitAnswer(is_known, chosen_text, right_text)
         right_text = right_text,
         is_last = false,
     }
+    -- 反馈语音（夸奖 / 鼓励），不阻塞界面
+    self:playFeedbackAudio(is_known == true, reward)
     self:rebuild(false)
 end
 
@@ -241,6 +302,17 @@ function QuizScreen:showSummary()
         buttons = buttons,
     }
     UIManager:show(self._summary_dialog)
+end
+
+-- 退出本轮前二次确认，避免宝宝误触右上角 ×
+function QuizScreen:confirmClose()
+    if self._closed then return end
+    UIManager:show(ConfirmBox:new{
+        text = "确定退出本轮练习吗？\n已经答过的题目会自动保存进度。",
+        ok_text = "退出",
+        cancel_text = "继续练习",
+        ok_callback = function() self:onClose() end,
+    })
 end
 
 function QuizScreen:onClose()
@@ -314,6 +386,14 @@ function QuizScreen:renderFlashcard(q, max_w, max_h)
             math.floor(Screen:scaleBySize(24)), max_w, math.floor(max_h * 0.16),
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
+    -- 听一听（有朗读音频时固定在卡片下方，方便宝宝记位置）
+    local listen = self:makeListenButton(q,
+        math.min(max_w, math.floor(Screen:scaleBySize(260))),
+        math.floor(Screen:scaleBySize(64)))
+    if listen then
+        content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(16) }
+        content[#content + 1] = listen
+    end
     return content
 end
 
@@ -343,7 +423,27 @@ function QuizScreen:renderChoice(q, max_w, max_h)
             { fgcolor = Blitbuffer.COLOR_GRAY_3 })
     end
     content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(20) }
-    local opts = q.options or {}
+    local orig_opts = q.options or {}
+    local orig_answer = q.answer
+    local opts, answer = orig_opts, orig_answer
+    -- 「3 岁启蒙」模式：选项多于 2 个时只用 2 个（正确答案 + 1 个干扰项）
+    if self.prefs and self.prefs.age_mode == "age3" and #orig_opts > 2
+        and type(orig_answer) == "number" and orig_opts[orig_answer] ~= nil then
+        local others = {}
+        for i = 1, #orig_opts do
+            if i ~= orig_answer then others[#others + 1] = i end
+        end
+        if #others > 0 then
+            local pick = others[((#q.id + #q.prompt) % #others) + 1]
+            if (orig_answer + pick) % 2 == 0 then
+                opts = { orig_opts[orig_answer], orig_opts[pick] }
+                answer = 1
+            else
+                opts = { orig_opts[pick], orig_opts[orig_answer] }
+                answer = 2
+            end
+        end
+    end
     local cols = (#opts >= 3) and 2 or #opts
     local rows = math.max(1, math.ceil(#opts / cols))
     local gap = math.floor(Screen:scaleBySize(14))
@@ -364,8 +464,9 @@ function QuizScreen:renderChoice(q, max_w, max_h)
                     bold = true,
                     background = Blitbuffer.COLOR_WHITE,
                     callback = function()
-                        local correct = (choice_idx == q.answer)
-                        self:submitAnswer(correct, tostring(opts[choice_idx]), tostring(opts[q.answer] or ""))
+                        local correct = (choice_idx == answer)
+                        self:submitAnswer(correct, tostring(opts[choice_idx]),
+                            tostring(orig_opts[orig_answer] or ""))
                     end,
                 }
             else
@@ -432,7 +533,12 @@ function QuizScreen:renderGame(q, max_w, max_h)
     local kind = (q.game and q.game.kind) or "spot"
     local st = self._game_state
     if not st or st._kind ~= kind then
-        st = Game.new(q)
+        local game_opts = nil
+        if self.prefs and self.prefs.age_mode == "age3" then
+            -- 3 岁启蒙：失误上限放宽到至少 6 次，避免挫败感
+            game_opts = { max_wrong = math.max((q.game and q.game.max_wrong) or 3, 6) }
+        end
+        st = Game.new(q, game_opts)
         self._game_state = st
     end
     local cells = st.cells or {}
@@ -555,6 +661,25 @@ function QuizScreen:renderFeedback(max_w, max_h)
         math.floor(Screen:scaleBySize(46)), max_w, math.floor(max_h * 0.18),
         { bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
     )
+    if fb.correct then
+        -- 大星星视觉奖励（1~3 颗，按本次获得的星星数）
+        local gained = math.max(1, math.min(3, (r and r.stars_gained) or 1))
+        local star_px = math.floor(math.min(max_w * 0.16, max_h * 0.16, Screen:scaleBySize(96)))
+        local stars = {}
+        for _ = 1, gained do
+            local w = Icons.make("star", star_px)
+            if w then stars[#stars + 1] = w end
+        end
+        if #stars > 0 then
+            local row = HorizontalGroup:new{ align = "center" }
+            for i, w in ipairs(stars) do
+                if i > 1 then row[#row + 1] = HorizontalSpan:new{ width = Screen:scaleBySize(14) } end
+                row[#row + 1] = w
+            end
+            content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(4) }
+            content[#content + 1] = row
+        end
+    end
     content[#content + 1] = VerticalSpan:new{ width = Screen:scaleBySize(12) }
     content[#content + 1] = UI.makeFittedText(
         r.message, "cfont",
@@ -615,7 +740,13 @@ RENDERERS.flashcard = {
         return answerPairFooter(screen, ctx, "✓ 认识 / 会了", "✕ 不认识 / 不会")
     end,
 }
-RENDERERS.choice = { render = QuizScreen.renderChoice }
+RENDERERS.choice = {
+    render = QuizScreen.renderChoice,
+    footer = function(screen, q, ctx)
+        -- 有朗读音频时，底部固定放一个"听一听"大按钮
+        return screen:makeListenButton(q, math.min(ctx.max_w, math.floor(ctx.W * 0.82)), ctx.bh)
+    end,
+}
 RENDERERS.flip = {
     render = QuizScreen.renderFlip,
     footer = function(screen, _q, ctx)
@@ -625,21 +756,23 @@ RENDERERS.flip = {
 }
 RENDERERS.game = {
     render = QuizScreen.renderGame,
-    footer = function(screen, _q, ctx)
+    footer = function(screen, q, ctx)
         local st = screen._game_state
-        if not (st and st.show_all) then return nil end
-        -- 胜利展示期间的"继续"按钮：提前进入反馈页（取消 3 秒自动跳转）。
-        return UI.BigButton:new{
-            width = math.min(ctx.max_w, math.floor(ctx.W * 0.82)),
-            height = ctx.bh,
-            title = "继续 →",
-            bold = true,
-            callback = function()
-                if screen._closed then return end
-                st.win_at = nil
-                screen:submitAnswer(true, "全部完成", "完成")
-            end,
-        }
+        if st and st.show_all then
+            -- 胜利展示期间的"继续"按钮：提前进入反馈页（取消 3 秒自动跳转）。
+            return UI.BigButton:new{
+                width = math.min(ctx.max_w, math.floor(ctx.W * 0.82)),
+                height = ctx.bh,
+                title = "继续 →",
+                bold = true,
+                callback = function()
+                    if screen._closed then return end
+                    st.win_at = nil
+                    screen:submitAnswer(true, "全部完成", "完成")
+                end,
+            }
+        end
+        return screen:makeListenButton(q, math.min(ctx.max_w, math.floor(ctx.W * 0.82)), ctx.bh)
     end,
 }
 
@@ -671,9 +804,9 @@ function QuizScreen:rebuild(skip_dirty)
         title = title,
         subtitle = string.format("第 %d / %d 题%s", prog.current, prog.total,
             is_retry and " · 再试一次" or ""),
-        left_icon = "appbar.menu",
+        left_icon = "chevron.left", -- 返回上一题 / 撤销本题（用回退图标，避免被当成菜单）
         left_icon_tap_callback = function() self:undo() end,
-        close_callback = function() self:onClose() end,
+        close_callback = function() self:confirmClose() end,
     }
 
     local sc = function(v) return math.floor(Screen:scaleBySize(v)) end
@@ -768,6 +901,9 @@ function QuizScreen:rebuild(skip_dirty)
             },
         },
     }
+
+    -- 进入新题自动朗读（有音频且开启自动朗读时）
+    self:autoPlayFor(q)
 
     if not skip_dirty then
         UI.setDirty(self, (prog.current % FULL_REFRESH_EVERY == 1) and "flashui" or "ui")

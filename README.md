@@ -34,9 +34,11 @@
 | 奖励系统 | 星星、连击、6 级成长称号，答后有鼓励反馈屏 |
 | 进度安全 | 原子写入 + `.bak` 双备份，升级插件不丢进度 |
 | 主页直启 | 可在 Kindle 书架生成独立图标，一键进入 |
-| 卡通图标 | 202 张灰度卡通图标（本地 ComfyUI / Z-Image 重绘，`tools/comfy_icons.py` 可一键再生）：识字/英语配图 + 关卡大卡片图标 |
+| 卡通图标 | 203 张灰度卡通图标（本地 ComfyUI / Z-Image 重绘，`tools/comfy_icons.py` 可一键再生）：识字/英语配图、喇叭、关卡大卡片图标 |
 | 胜利展示 | 翻牌/凑数游戏完成后整盘翻面停留 3 秒庆祝，可点「继续」提前进入反馈 |
-| 音频后端 | 复用 Kindle 固件 `gst-launch-0.10 → mixersink → 蓝牙音响` 的朗读播放模块；已备 271 个 mp3 朗读（识字 175 + 英语单词 96），**入口暂未开放** |
+| 朗读声音 | 复用 Kindle 固件 `gst-launch-0.10 → mixersink → 蓝牙音响`：进入题目自动朗读、固定位置「听一听」按钮、答对/答错语音反馈；361 个 mp3（识字/英语/游戏题干/界面语音） |
+| 3 岁启蒙 | 一键切到适龄模式：只显示适龄学科与关卡、每轮最多 8 题、选择题 2 个选项、游戏失误上限放宽；家长可随时切回全部内容 |
+| 家长守护 | 设置入口需家长验证（简单加法）；首次使用弹出「给家长的话」；退出本轮需二次确认 |
 | 完全离线 | 无账号、无数据上传、无网络请求 |
 | 模块化 | 新增学科只需放一个 Lua 文件，核心代码零改动 |
 
@@ -196,19 +198,27 @@ documents/MengMeng.sh.sdr/icon.png
 
 | 位置 | 功能 |
 |---|---|
-| 左上角 `↩` | 撤销上一题（反馈页撤销会回滚星星，无法刷分） |
-| 右上角 `×` | 退出练习 |
+| 左上角 `chevron.left` 图标 | 返回上一题 / 撤销本题（反馈页撤销会回滚星星，无法刷分） |
+| 右上角 `×` | 退出本轮（弹出「继续练习 / 退出」确认） |
+| 卡片下方 / 底部「听一听」 | 播放当前题的朗读音频（有音频且声音开启时出现） |
+| 闪卡 / 选择题 / 游戏 | 进入新题自动朗读一次；答对播夸奖语音，答错播鼓励语音；同一题不重复播 |
 | 长按单元卡片 | 单元操作菜单（智能练习 / 重练全部 / 重置进度） |
 | 游戏胜利 | 整盘翻面 + 庆祝横幅停留 3 秒，然后自动进入反馈页；「继续」可提前进入 |
-| 单元菜单左侧按钮 | 设置与统计 |
+| 单元菜单左侧按钮 | 家长验证（简单加法）后进入设置与统计 |
 
-### 设置项
+### 设置项（进入前需通过家长验证）
 
 - 调节背光亮度
 - 查看学习统计
 - 新题顺序：按单元顺序 / 随机
+- 年龄模式：全部内容（3–6 岁） / **3 岁启蒙（精选内容）**
+- 每轮题数：8 题 / 12 题 / 20 题 / 不限（3 岁启蒙模式最多 8 题）
+- 朗读声音：开 / 关（未检测到音频时标注提示）
+- 自动朗读题目：开 / 关
+- 试听朗读（有可用音频时显示）
 - 切换显示字体
-- 重置该学科全部进度
+- 使用与扩展说明
+- 重置该学科全部进度 / 返回首页
 
 ---
 
@@ -392,7 +402,7 @@ mengmeng.koplugin/
 ├── mengmeng_util.lua          无 widget 工具（时钟 / CJK 字体 / 延时调度）
 ├── mengmeng_paths.lua         资源路径配置（images/ audio/ 统一入口）
 ├── mengmeng_icons.lua         卡通图标加载器（pcall 降级，老版本不崩溃）
-├── mengmeng_audio.lua         音频播放后端（固件 mixersink 管线；依赖注入，可降级，入口未开放）
+├── mengmeng_audio.lua         音频播放后端（固件 mixersink 管线；依赖注入，可降级）
 ├── mengmeng_srs.lua           艾宾浩斯引擎 + 会话状态机（纯 Lua）
 ├── mengmeng_storage.lua       原子 TSV 存储（纯 Lua）
 ├── mengmeng_rewards.lua       星星 / 连击 / 称号引擎（纯 Lua，含事务化记分）
@@ -404,7 +414,7 @@ mengmeng.koplugin/
 │   ├── yingyu.lua             英语 122
 │   └── game.lua               游戏 83
 ├── images/                    202 张灰度卡通图标 PNG（由 tools/comfy_icons.py 生成）
-├── audio/                     271 个 mp3 朗读音频（识字 175 + 英语单词 96；见 audio/README.md）
+├── audio/                     361 个 mp3 朗读音频（识字 175 + 英语 96 + 游戏题干 83 + 界面语音 7；见 audio/README.md）
 ├── launcher/                  Kindle 主页直启脚本与封面
 │   ├── MengMeng.sh
 │   └── MengMeng.sh.sdr/icon.png
@@ -441,11 +451,18 @@ gst-launch-0.10 <音频文件> ! <解码链> ! audioconvert ! audioresample ! mi
 - **解码链自动选择**：`mp3-mad` → `mp3-mpg123` → `decodebin` → `wav` → `ogg-vorbis`，第一个元素齐全的胜出；
 - **自动降级**：探测不到 `gst-launch-0.10` / 解码链时，`Audio.play()` 返回 `false, 原因`，不抛错；老设备/无音频设备等同 NO-OP；
 - **每次播放**：先 kill 上一条（避免叠音）→ 后台启动 `gst-launch-0.10 … &` → 记 pid 到 `/tmp/mengmeng_audio.pid`；
-- **音频资源**：`audio/` 已有 271 个 mp3（32 kbps / 22.05 kHz / 单声道，时长约 0.5–1.5s，合计约 1.1 MB）：
+- **音频资源**：`audio/` 已有 361 个 mp3（32 kbps / 22.05 kHz / 单声道，合计约 1.9 MB）：
   - 识字 `shizi_<字>.mp3`：读「字，首个组词」（如 `shizi_虎.mp3` → "虎，老虎"），175 个；
   - 英语 `yingyu_<word>.mp3`：单词英文读音（如 `yingyu_cat.mp3` → "cat"），96 个；
-  - 题目通过 `audio = "<key>"` 引用（`shizi.lua` 每题；`yingyu.lua` 仅 `...:cn` 题——`:en` 题答案为英文，不配音频以免泄答）。
-- **当前状态**：`mengmeng_audio.lua` 已实现并在 `main.lua` 初始化（`Paths.setRoot` → `audio/`），**界面入口暂不开放**（没有喇叭按钮、不自动播放）。
+  - 游戏题干 `game_<题目 id>.mp3`：例 `game_spot_zi_日.mp3` → "找出「日」"，83 个；
+  - 界面语音 `ui_*.mp3`：夸奖（`ui_praise_1/2`）、鼓励（`ui_oops_1`）、指令（`ui_read`/`ui_look`/`ui_win`/`ui_lose`），7 个；
+  - 题目通过 `audio = "<key>"` 引用（`shizi.lua`、`game.lua` 每题；`yingyu.lua` 仅 `...:cn` 题——`:en` 题答案为英文，不配音频以免泄答）。
+- **界面入口（已开放）**：
+  - 闪卡卡片下方、选择题/游戏页脚固定位置出现「听一听」大按钮（带喇叭图标）；
+  - 进入新题自动朗读一次（设置→自动朗读题目，默认开）；同一题反复重建不重播；
+  - 答对播放夸奖语音（连击≥2 播 `ui_praise_2`），答错播放 `ui_oops_1`；
+  - 答对反馈页额外显示 1–3 颗大星星（按本次获得星星数）；
+  - 设置里可开关「朗读声音」「自动朗读题目」并「试听朗读」；音频不可用时按钮自动隐藏、`Audio.play` 静默返回 false。
 
 在 Kindle 上探测（越狱后 SSH / kterm）：
 
@@ -468,7 +485,7 @@ Audio.stop()                             -- 可选：立即停止
 重新生成朗读音频（macOS 本机）：
 
 ```sh
-python3 tools/gen_audio.py                 # 全部（已存在跳过）
+python3 tools/gen_audio.py                 # 全部（shizi,yingyu,game,ui；已存在跳过）
 python3 tools/gen_audio.py --only shizi    # 仅识字
 python3 tools/gen_audio.py --force         # 全部重生成
 ```

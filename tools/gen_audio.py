@@ -6,6 +6,8 @@
       key = shizi_<字>        例：audio/shizi_虎.mp3  ← "虎，老虎"
   - 英语（modules/yingyu.lua 的 96 个单词，字母题跳过）：单词英文读音
       key = yingyu_<word>     例：audio/yingyu_cat.mp3 ← "cat"
+  - 游戏题干（modules/game.lua 的 83 题）：读出题干，例 game_spot_zi_日 ← "找出「日」"
+  - UI 固定语音（夸奖/鼓励/指令）：ui_praise_1、ui_oops_1、ui_read …
 
 格式：MP3（32 kbps CBR / 22.05 kHz / 单声道），与设备端 gst-launch + mad 解码链匹配。
 
@@ -30,6 +32,17 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(HERE)
 AUDIO_DIR = os.path.join(PLUGIN_DIR, "audio")
+
+# 界面固定语音（夸奖 / 鼓励 / 指令），由 mengmeng_quiz_screen 播放
+UI_CLIPS = {
+    "ui_praise_1": "太棒啦！",
+    "ui_praise_2": "哇，真厉害，奖励你小星星！",
+    "ui_oops_1": "没关系，再试一次！",
+    "ui_read": "听一听，读一读",
+    "ui_look": "仔细看一看，找一找",
+    "ui_win": "太棒啦，全部完成！",
+    "ui_lose": "差一点点，再试一次就成功啦",
+}
 
 BITRATE = 32
 SAMPLE_RATE = 22050
@@ -85,7 +98,7 @@ def load_modules():
     lua = LuaRuntime()
     lua.execute('package.path = "%s/?.lua;%s/modules/?.lua;" .. package.path'
                 % (PLUGIN_DIR, PLUGIN_DIR))
-    lua.execute('shizi = require("shizi"); yingyu = require("yingyu")')
+    lua.execute('shizi = require("shizi"); yingyu = require("yingyu"); game = require("game")')
     return lua
 
 
@@ -122,6 +135,22 @@ def build_tasks():
             continue
         seen_en.add(en)
         tasks.append(("yingyu_" + en, en, "en"))
+
+    # 游戏题干（"找出「日」" 等；↔ 读作"和"）
+    seen_game = set()
+    qs = g.game.getQuestions()
+    for i in range(1, len(qs) + 1):
+        q = qs[i]
+        key = q.audio
+        if not key or key in seen_game:
+            continue
+        seen_game.add(key)
+        text = (q.prompt or "").replace("↔", "和")
+        tasks.append((key, text, "zh"))
+
+    # 固定 UI 语音（夸奖/鼓励/指令）
+    for key in sorted(UI_CLIPS):
+        tasks.append((key, UI_CLIPS[key], "zh"))
     return tasks
 
 
@@ -171,7 +200,7 @@ def synthesize(text, voice, rate, out_mp3):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="shizi,yingyu", help="shizi,yingyu 的子集")
+    ap.add_argument("--only", default="shizi,yingyu,game,ui", help="shizi,yingyu,game,ui 的子集")
     ap.add_argument("--force", action="store_true", help="重新生成已存在的文件")
     ap.add_argument("--jobs", type=int, default=4, help="并行任务数")
     ap.add_argument("--rate-zh", type=int, default=RATE_ZH)

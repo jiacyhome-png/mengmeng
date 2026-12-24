@@ -267,7 +267,11 @@ return {
         local qs = {}
         for _, u in ipairs(UNITS) do
             if unit_id == nil or unit_id == "all" or unit_id == u.id then
-                for _, q in ipairs(u.build()) do qs[#qs + 1] = q end
+                for _, q in ipairs(u.build()) do
+                    -- 朗读题干音频 key（audio/game_*.mp3）
+                    q.audio = q.audio or q.id:gsub(":", "_")
+                    qs[#qs + 1] = q
+                end
             end
         end
         return qs

@@ -3,16 +3,19 @@
 本目录是随插件离线分发的朗读音频，供 `mengmeng_audio.lua` 播放
 （Kindle 固件音频管线 / `mixersink` → 蓝牙音响；蓝牙配对在系统设置里完成）。
 
-## 当前内容（共 271 个 mp3，约 1.1 MB）
+## 当前内容（共 361 个 mp3，约 1.9 MB）
 
 | 类别 | 数量 | 文件名 | 朗读内容 | 语音 |
 |---|---|---|---|---|
 | 识字（176 题，175 字） | 175 | `shizi_<字>.mp3` | 「字，首个组词」例：`shizi_虎.mp3` → "虎，老虎" | Tingting（中文，rate 150） |
 | 英语单词（96 词） | 96 | `yingyu_<word>.mp3` | 单词英文读音，例：`yingyu_cat.mp3` → "cat" | Samantha（英文，rate 130） |
+| 游戏题干（83 题） | 83 | `game_<题目 id>.mp3` | 读题干，例：`game_spot_zi_日.mp3` → "找出「日」" | Tingting（中文） |
+| 界面固定语音 | 7 | `ui_*.mp3` | 夸奖 `ui_praise_1/2`、鼓励 `ui_oops_1`、指令 `ui_read`/`ui_look`/`ui_win`/`ui_lose` | Tingting（中文） |
 
 - 格式：MP3（32 kbps CBR / 22.05 kHz / 单声道），已裁掉首尾静音。
 - 识字的多音字按「首个组词」的读音（如 `发` → "发，头发" 读 fà；`乐` → "乐，乐器" 类）。
 - 英语只生成非字母题（字母大小写 26 题不生成音频）。
+- 游戏题干 key 由题目 id 把 `:` 换成 `_`（`game:spot_zi:日` → `game_spot_zi_日`）。
 
 ## 题目里的引用
 
@@ -46,9 +49,9 @@ sh tools/probe_audio.sh /mnt/us/audio_test.mp3
 
 （拷任意一个 `audio/*.mp3` 到 `/mnt/us/audio_test.mp3` 即可试播。）
 
-## 当前状态
+## 界面接入（已开放）
 
-- 音频后端 `mengmeng_audio.lua` 已实现并在 `main.lua` 初始化（`Paths.setRoot` → `audio/`）；
-- **界面入口暂不开放**（不显示喇叭按钮、不自动播放）；
-- 入口开放后，界面层调用 `Audio.play("shizi_虎")` / `Audio.play("yingyu_cat")` 即可，
-  缺文件或设备不支持时返回 `false, 原因` 并静默降级。
+- 闪卡卡片下方、选择题/游戏页脚固定位置显示「听一听」按钮（喇叭图标）；
+- 进入新题自动朗读一次（设置「自动朗读题目」开关，默认开）；同一题重建不重播；
+- 答对播放 `ui_praise_1`（连击≥2 用 `ui_praise_2`），答错播放 `ui_oops_1`；
+- 设置里可开关「朗读声音」「自动朗读题目」并试听；音频不可用时按钮自动隐藏、静默降级。
