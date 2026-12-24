@@ -83,10 +83,15 @@ function Registry.validateQuestion(q)
             if type(o) ~= "table" or type(o.icon) ~= "string" or o.icon == "" then
                 return nil, "pic_choice.options[" .. i .. "] 需要 { icon = ... }: " .. q.id
             end
-            if seen_icon[o.icon] then
-                return nil, "pic_choice 选项图标重复: " .. o.icon .. " (" .. q.id .. ")"
+            if o.scale ~= nil and (type(o.scale) ~= "number" or o.scale <= 0 or o.scale > 2) then
+                return nil, "pic_choice.options[" .. i .. "].scale 需在 (0,2]: " .. q.id
             end
-            seen_icon[o.icon] = true
+            -- 同一图标不同缩放（比大小题）视为不同选项
+            local key = o.icon .. "|" .. tostring(o.scale or 1)
+            if seen_icon[key] then
+                return nil, "pic_choice 选项重复: " .. key .. " (" .. q.id .. ")"
+            end
+            seen_icon[key] = true
         end
         if type(q.answer) ~= "number" or q.answer < 1 or q.answer > #q.options then
             return nil, "pic_choice.answer 越界: " .. q.id

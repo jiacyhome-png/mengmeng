@@ -308,6 +308,14 @@ function Settings.showSettingsDialog(plugin, mod)
             plugin:savePrefs()
             Settings.showSettingsDialog(plugin, mod)
         end }}
+    -- 用眼休息提醒
+    buttons[#buttons + 1] = {{ text = "用眼休息提醒：" .. (plugin.prefs.rest_reminder == false and "关" or "每 15 分钟"),
+        callback = function()
+            close()
+            plugin.prefs.rest_reminder = plugin.prefs.rest_reminder == false
+            plugin:savePrefs()
+            Settings.showSettingsDialog(plugin, mod)
+        end }}
     -- 朗读声音开关
     local sound_on = plugin.prefs.sound_enabled ~= false
     local audio_ok = Audio.available()
@@ -346,6 +354,7 @@ function Settings.showSettingsDialog(plugin, mod)
             .. "• 答错会在本轮隔几题再次出现，并进入错题强化本。\n"
             .. "• 左上角 ↩ 可撤销上一题，长按单元可重置该单元进度。\n"
             .. "• 题目可自动朗读（需先在系统设置连接蓝牙音响）；\n"
+            .. "• 每学 15 分钟会提醒宝宝休息眼睛（设置里可关闭）；\n"
             .. " 3 岁宝宝建议在「左上角菜单」开启「3 岁启蒙」模式。\n\n"
             .. "【扩展新学科】\n"
             .. "在 modules/ 下新增一个 .lua 文件并返回模块表即可，\n"

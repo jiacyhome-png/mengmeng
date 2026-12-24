@@ -35,7 +35,8 @@ local MengmengPlugin = WidgetContainer:extend{
 -- 「3 岁启蒙」模式白名单：只展示适龄的学科与单元（原始数据不变，可随时切回全部）
 local AGE3_MODULE_ORDER = { "qimeng", "shizi", "yingyu", "game" }
 local AGE3_UNITS = {
-    qimeng = { animals = true, fruits = true, count = true, traffic = true, shapes = true, body = true },
+    qimeng = { animals = true, fruits = true, count = true, traffic = true, shapes = true,
+        body = true, shadows = true, compare = true, find = true },
     shizi = { nature = true, body = true, family = true, animals = true, numbers = true },
     yingyu = { animals = true, fruits = true, numbers = true, body = true, family = true, food = true, traffic = true },
     game = { spot_num = true, spot_diff = true },
@@ -51,6 +52,7 @@ local function loadPrefs()
         age_mode = saved.age_mode == "age3" and "age3" or "all",
         round_cap = type(saved.round_cap) == "number" and saved.round_cap or 10,
         onboarded = saved.onboarded == true,
+        rest_reminder = saved.rest_reminder ~= false, -- 用眼休息提醒（每 15 分钟），默认开
     }
 end
 
@@ -63,6 +65,7 @@ local function savePrefs(prefs)
         age_mode = prefs.age_mode == "age3" and "age3" or "all",
         round_cap = tonumber(prefs.round_cap) or 10,
         onboarded = prefs.onboarded == true,
+        rest_reminder = prefs.rest_reminder ~= false,
     })
 end
 
@@ -287,6 +290,50 @@ function MengmengPlugin:recordDailyStudyTime(secs)
     self:saveDaily()
 end
 
+-- 用眼休息提醒：今日累计学习每满 15 分钟提醒一次（跨越多个 15 分钟档位都能触发）
+local REST_STEP_SECONDS = 15 * 60
+
+function MengmengPlugin:showRestReminder(minutes, on_rest)
+    local dialog
+    local function dismiss()
+        if dialog then UIManager:close(dialog) end
+    end
+    local buttons = {}
+    if on_rest then
+        buttons[#buttons + 1] = { { text = "好，休息一下", callback = function()
+            dismiss()
+            on_rest()
+        end } }
+        buttons[#buttons + 1] = { { text = "再玩一会儿", callback = dismiss } }
+    else
+        buttons[#buttons + 1] = { { text = "知道啦", callback = dismiss } }
+    end
+    dialog = ButtonDialog:new{
+        title = "休息一下眼睛",
+        text = string.format("今天已经学了 %d 分钟啦！\n看看远处、伸伸懒腰，休息一会儿再玩吧～", minutes),
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+end
+
+-- pending_secs：当前这一轮尚未写进 daily.know 的时长（秒）
+-- 返回 true 表示本次触发了提醒；同一 15 分钟档位只提醒一次（记录在 daily.unknow）
+function MengmengPlugin:checkRestReminder(pending_secs, on_rest)
+    if self.prefs and self.prefs.rest_reminder == false then return false end
+    pending_secs = tonumber(pending_secs) or 0
+    if pending_secs < 0 then pending_secs = 0 end
+    self.daily = self.daily or {}
+    local e = dailyEntry(self)
+    local total = (tonumber(e.know) or 0) + pending_secs
+    local reached = math.floor(total / REST_STEP_SECONDS) * 15
+    local last = tonumber(e.unknow) or 0
+    if reached <= 0 or reached <= last then return false end
+    e.unknow = reached
+    self:saveDaily()
+    self:showRestReminder(reached, on_rest)
+    return true
+end
+
 -- 学科全部题目（不受年龄模式过滤；家长报告用）
 function MengmengPlugin:getAllQuestionsRaw(mod)
     return Registry.getAllQuestions(mod, { shuffle = false })
@@ -498,13 +545,21 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
         rewards_state = self.rewards,
         on_rewards_change = function() self:saveRewards() end,
         on_save = function() self:saveProgress(mod.id) end,
-        on_answer = function(correct) self:recordDailyAnswer(correct) end,
+        on_answer = function(correct)
+            self:recordDailyAnswer(correct)
+            -- 用眼提醒：本轮未落盘的时长也算进今日累计
+            local pending = Util.nowSec() - (self._quiz_started or Util.nowSec())
+            self:checkRestReminder(pending, function()
+                if self.quiz_screen then self.quiz_screen:onClose() end
+            end)
+        end,
         on_close = function()
             if self.quiz_screen == screen then self.quiz_screen = nil end
             if self._quiz_started then
                 self:recordDailyStudyTime(Util.nowSec() - self._quiz_started)
                 self._quiz_started = nil
             end
+            self:checkRestReminder(0)
             self:refreshVisibleScreens()
         end,
         on_retry_missed = function(missed)

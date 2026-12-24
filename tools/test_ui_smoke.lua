@@ -1153,8 +1153,8 @@ local function run()
         for _, m in ipairs(Plugin.visibleModules(fake3)) do ids[#ids + 1] = m.id end
         check(table.concat(ids, ",") == "qimeng,shizi,yingyu,game",
             "age3 modules = " .. table.concat(ids, ","))
-        check(#Plugin.visibleUnits(fake3, mb.qimeng) == 6, "age3 shows 6 qimeng units")
-        check(#Plugin.getAllQuestions(fake3, mb.qimeng) == 45, "age3 qimeng questions = 45")
+        check(#Plugin.visibleUnits(fake3, mb.qimeng) == 9, "age3 shows 9 qimeng units")
+        check(#Plugin.getAllQuestions(fake3, mb.qimeng) == 66, "age3 qimeng questions = 66")
         local uids = {}
         for _, u in ipairs(Plugin.visibleUnits(fake3, mb.shizi)) do uids[#uids + 1] = u.id end
         check(table.concat(uids, ",") == "nature,body,family,animals,numbers",
@@ -1337,6 +1337,119 @@ local function run()
         end
         check(#answered == 1 and answered[1] == true, "on_answer receives correct=true on commit")
         print("[PASS] UI-19. on_answer hook + daily stats hooks verified")
+    end
+
+    -- 20. 用眼休息提醒：每 15 分钟一次，同一档位不重复，可关闭
+    do
+        local Plugin = require("main")
+        local today = os.date("%Y-%m-%d")
+        local fake_r = {
+            prefs = { shuffle_new = false, age_mode = "all", rest_reminder = true },
+            records = {}, modules = {}, daily = {},
+        }
+        setmetatable(fake_r, { __index = Plugin })
+        shown_widgets = {}
+        check(Plugin.checkRestReminder(fake_r, 60) == false, "under 15 min: no reminder")
+        check(#shown_widgets == 0, "no dialog under 15 min")
+        fake_r.daily[today] = { id = today, stage = 20, seen = 18, know = 240, unknow = 0,
+            streak = 0, lapsed = false, last_time = os.time(), due_time = 0 }
+        shown_widgets = {}
+        -- 240s saved + 660s pending = 900s -> first 15-min reminder
+        check(Plugin.checkRestReminder(fake_r, 660) == true, "15 min reached -> reminder")
+        check(#shown_widgets == 1, "reminder dialog shown")
+        local dlg = shown_widgets[1]
+        check(dlg ~= nil and type(dlg.buttons) == "table", "reminder dialog has buttons")
+        check(tostring(dlg.text):find("15 分钟", 1, true) ~= nil, "reminder text mentions 15 分钟")
+        check(fake_r.daily[today].unknow == 15, "milestone recorded (15)")
+        shown_widgets = {}
+        check(Plugin.checkRestReminder(fake_r, 700) == false, "no repeat in the same 15-min block")
+        check(#shown_widgets == 0, "no duplicate dialog")
+        fake_r.prefs.rest_reminder = false
+        check(Plugin.checkRestReminder(fake_r, 1200) == false, "reminder off -> silent")
+        check(#shown_widgets == 0, "disabled reminder shows nothing")
+        fake_r.prefs.rest_reminder = true
+        shown_widgets = {}
+        check(Plugin.checkRestReminder(fake_r, 1560) == true, "30 min reached -> second reminder")
+        check(fake_r.daily[today].unknow == 30, "milestone recorded (30)")
+        shown_widgets = {}
+        local rested = 0
+        Plugin.checkRestReminder(fake_r, 4000, function() rested = rested + 1 end)
+        local dlg2 = shown_widgets[#shown_widgets]
+        check(dlg2 ~= nil and tostring(dlg2.buttons[1][1].text):find("休息", 1, true) ~= nil,
+            "in-session reminder offers a rest button")
+        dlg2.buttons[1][1].callback()
+        check(rested == 1, "rest button triggers on_rest callback")
+        print("[PASS] UI-20. Daily rest reminder (every 15 min) verified")
+    end
+
+    -- 21. 看图乐园：比大小（scale 选项）与图片版找一找（图标格子）
+    do
+        local qc = {
+            id = "qimeng:compare:1", kind = "pic_choice",
+            prompt = "哪个苹果更大？点一点它", explain = "大",
+            audio = "qimeng_compare_1",
+            options = {
+                { icon = "apple", scale = 1.0, label = "大" },
+                { icon = "apple", scale = 0.45, label = "小" },
+            },
+            answer = 1,
+        }
+        local cs = makeQuizScreen({ qc }, "compare", { auto_audio = false })
+        local function picButtons(screen)
+            local out = {}
+            for _, b in ipairs(collectWidgets(screen)) do
+                if type(b.label) == "string" and b.icon_factory ~= nil then out[#out + 1] = b end
+            end
+            return out
+        end
+        local cbtns = picButtons(cs)
+        check(#cbtns == 2, "compare question renders 2 picture buttons")
+        local wbig = cbtns[1].icon_factory(100)
+        local wsmall = cbtns[2].icon_factory(100)
+        check(wbig ~= nil and wsmall ~= nil and wbig.width > wsmall.width,
+            "scale option renders a smaller icon image")
+        fake_now = fake_now + 1
+        tapNode(cbtns[2])
+        check(cs._feedback ~= nil and cs._feedback.correct == false, "compare wrong option judged wrong")
+        fake_now = fake_now + 1
+        cs:undo()
+        fake_now = fake_now + 1
+        local cbtns2 = picButtons(cs)
+        tapNode(cbtns2[1])
+        check(cs._feedback ~= nil and cs._feedback.correct == true, "compare correct option judged right")
+
+        local qf = {
+            id = "qimeng:find:1", kind = "game",
+            prompt = "找出所有的小猫", hint = "一共有 3 只，把它们都找出来",
+            audio = "qimeng_find_1",
+            game = { kind = "spot", cells = {
+                "cat", "dog", "cat", "bird", "fish", "cat", "rabbit", "duck", "pig" },
+                targets = { "cat" }, max_wrong = 6, pic = true },
+        }
+        local fs = makeQuizScreen({ qf }, "pic find", { auto_audio = false })
+        local _, cells = collectWidgets(fs)
+        check(#cells == 9, "pic find renders 9 picture cells, got " .. #cells)
+        local with_icon = 0
+        for _, c in ipairs(cells) do
+            if c.icon_key and c.icon_key ~= "" then with_icon = with_icon + 1 end
+        end
+        check(with_icon == 9, "pic find cells draw icons")
+        local target_idxs = {}
+        for i, c in ipairs(cells) do
+            if c.icon_key == "cat" then target_idxs[#target_idxs + 1] = i end
+        end
+        check(#target_idxs == 3, "3 cat cells present")
+        fake_now = fake_now + 1
+        for _, idx in ipairs(target_idxs) do
+            local _, cur = collectWidgets(fs)
+            fake_now = fake_now + 1
+            tapNode(cur[idx])
+            fake_now = fake_now + 0.2
+        end
+        check(fs._game_state ~= nil
+            and (fs._game_state.done == true or fs._game_state.show_all == true),
+            "tapping all cat pics wins the game")
+        print("[PASS] UI-21. Compare (scaled options) & picture spot game verified")
     end
 
     print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))

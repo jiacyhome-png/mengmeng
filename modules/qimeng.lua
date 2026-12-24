@@ -129,6 +129,138 @@ local function countQuestions()
     return qs
 end
 
+
+-- 影子配对：看黑色影子，点出对应的图片（visual_icon = "shadow_<icon>"）
+local SHADOW_ANIMALS = {
+    { icon = "cat", label = "小猫" }, { icon = "dog", label = "小狗" },
+    { icon = "bird", label = "小鸟" }, { icon = "fish", label = "小鱼" },
+    { icon = "rabbit", label = "兔子" }, { icon = "duck", label = "小鸭子" },
+    { icon = "tiger", label = "小老虎" }, { icon = "elephant", label = "大象" },
+    { icon = "monkey", label = "小猴子" }, { icon = "bear", label = "小熊" },
+}
+
+local function shadowQuestions()
+    local qs = {}
+    for i = 1, 8 do
+        local opts, answer = rotateOptions(SHADOW_ANIMALS, i, 3)
+        local target = SHADOW_ANIMALS[i]
+        qs[#qs + 1] = {
+            id = "qimeng:shadows:" .. i,
+            kind = "pic_choice",
+            prompt = "这是谁的影子？点一点它",
+            say = "猜猜这是谁的影子？点一点它",
+            visual_icon = "shadow_" .. target.icon,
+            explain = target.label,
+            options = opts,
+            answer = answer,
+        }
+    end
+    return qs
+end
+
+-- 比一比：大小（同一图标不同缩放 scale）、长短、高矮
+local function compareQuestions()
+    local qs = {}
+    local function push(id, prompt, opts, answer, explain)
+        qs[#qs + 1] = {
+            id = "qimeng:compare:" .. id,
+            kind = "pic_choice",
+            prompt = prompt,
+            explain = explain,
+            options = opts,
+            answer = answer,
+        }
+    end
+    -- 大小：同一图标，一个大（scale 1.0）一个小（scale 0.45）
+    local size_specs = {
+        { key = "apple", word = "苹果", ask_big = true, big_first = true },
+        { key = "star", word = "星星", ask_big = true, big_first = false },
+        { key = "orange", word = "橙子", ask_big = false, big_first = true },
+        { key = "heart", word = "爱心", ask_big = false, big_first = false },
+    }
+    for i, sp in ipairs(size_specs) do
+        local big = { icon = sp.key, scale = 1.0, label = "大" }
+        local small = { icon = sp.key, scale = 0.45, label = "小" }
+        local opts, answer
+        if sp.big_first then
+            opts = { big, small }
+            answer = sp.ask_big and 1 or 2
+        else
+            opts = { small, big }
+            answer = sp.ask_big and 2 or 1
+        end
+        push(i, string.format("哪个%s更%s？点一点它", sp.word, sp.ask_big and "大" or "小"),
+            opts, answer, sp.ask_big and "大" or "小")
+    end
+    -- 长短
+    local len_specs = {
+        { ask_long = true, long_first = true },
+        { ask_long = false, long_first = false },
+    }
+    for i, sp in ipairs(len_specs) do
+        local long_o = { icon = "long", label = "长" }
+        local short_o = { icon = "short", label = "短" }
+        local opts, answer
+        if sp.long_first then
+            opts = { long_o, short_o }
+            answer = sp.ask_long and 1 or 2
+        else
+            opts = { short_o, long_o }
+            answer = sp.ask_long and 2 or 1
+        end
+        push(4 + i, sp.ask_long and "哪根小棒更长？点一点它" or "哪根小棒更短？点一点它",
+            opts, answer, sp.ask_long and "长" or "短")
+    end
+    -- 高矮
+    local tall_specs = {
+        { ask_tall = true, tall_first = true },
+        { ask_tall = false, tall_first = false },
+    }
+    for i, sp in ipairs(tall_specs) do
+        local tall_o = { icon = "tall", label = "高" }
+        local low_o = { icon = "low", label = "矮" }
+        local opts, answer
+        if sp.tall_first then
+            opts = { tall_o, low_o }
+            answer = sp.ask_tall and 1 or 2
+        else
+            opts = { low_o, tall_o }
+            answer = sp.ask_tall and 2 or 1
+        end
+        push(6 + i, sp.ask_tall and "哪根柱子更高？点一点它" or "哪根柱子更矮？点一点它",
+            opts, answer, sp.ask_tall and "高" or "矮")
+    end
+    return qs
+end
+
+-- 图片版找一找：图标网格里点出全部目标（复用 game 的 spot 状态机，pic = true）
+local function findQuestions()
+    local rounds = {
+        { "找出所有的小猫", "一共有 3 只，把它们都找出来", "cat", {
+            "cat", "dog", "cat", "bird", "fish", "cat", "rabbit", "duck", "pig" } },
+        { "找出所有的苹果", "一共有 2 个，把它们都找出来", "apple", {
+            "apple", "banana", "orange", "apple", "pear", "grape", "lemon", "peach", "melon" } },
+        { "找出所有的小汽车", "一共有 2 辆，把它们都找出来", "car", {
+            "car", "bus", "train", "car", "plane", "boat", "ship", "rocket", "truck" } },
+        { "找出所有的星星", "一共有 3 颗，把它们都找出来", "star", {
+            "star", "circle", "square", "star", "triangle", "heart", "star", "circle", "square" } },
+        { "找出所有的小鱼", "一共有 3 条，把它们都找出来", "fish", {
+            "fish", "bird", "fish", "cat", "fish", "dog", "rabbit", "duck", "bear" } },
+    }
+    local qs = {}
+    for i, r in ipairs(rounds) do
+        qs[#qs + 1] = {
+            id = "qimeng:find:" .. i,
+            kind = "game",
+            prompt = r[1],
+            hint = r[2],
+            explain = "真棒！全部找到啦",
+            game = { kind = "spot", cells = r[4], targets = { r[3] }, max_wrong = 6, pic = true },
+        }
+    end
+    return qs
+end
+
 local UNITS = {
     { id = "animals", title = "认一认 · 小动物", icon = "paw",
       build = function() return identifyQuestions("animals", P_ANIMALS, { 1, 2, 3, 4, 5, 6, 7, 8 }) end },
@@ -142,6 +274,12 @@ local UNITS = {
       build = function() return identifyQuestions("body", P_BODY, { 1, 2, 3, 4, 5, 6, 7, 8 }) end },
     { id = "count", title = "数一数 · 有几个", icon = "tenframe",
       build = countQuestions },
+    { id = "shadows", title = "影子配对 · 猜猜是谁", icon = "mystery_box",
+      build = shadowQuestions },
+    { id = "compare", title = "比一比 · 大小长短", icon = "big",
+      build = compareQuestions },
+    { id = "find", title = "找一找 · 小眼睛", icon = "magnifier",
+      build = findQuestions },
 }
 
 return {
@@ -149,7 +287,7 @@ return {
     name = "看图乐园",
     badge = "图",
     icon = "cards",
-    desc = "看图听音 认物数数（3 岁启蒙）",
+    desc = "看图听音 认物数数 影子找一找（3 岁启蒙）",
     order = 5,
     units = (function()
         local out = {}

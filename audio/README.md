@@ -3,21 +3,21 @@
 本目录是随插件离线分发的朗读音频，供 `mengmeng_audio.lua` 播放
 （Kindle 固件音频管线 / `mixersink` → 蓝牙音响；蓝牙配对在系统设置里完成）。
 
-## 当前内容（共 406 个 mp3，约 2.4 MB）
+## 当前内容（共 427 个 mp3，约 2.7 MB）
 
 | 类别 | 数量 | 文件名 | 朗读内容 | 语音 |
 |---|---|---|---|---|
 | 识字（176 题，175 字） | 175 | `shizi_<字>.mp3` | 「字，首个组词」例：`shizi_虎.mp3` → "虎，老虎" | Tingting（中文，rate 150） |
 | 英语单词（96 词） | 96 | `yingyu_<word>.mp3` | 单词英文读音，例：`yingyu_cat.mp3` → "cat" | Samantha（英文，rate 130） |
 | 游戏题干（83 题） | 83 | `game_<题目 id>.mp3` | 读题干，例：`game_spot_zi_日.mp3` → "找出「日」" | Tingting（中文） |
-| 看图乐园题干（45 题） | 45 | `qimeng_<单元>_<序号>.mp3` | 读题干，例：`qimeng_animals_1.mp3` → "小猫在哪里？点一点它"；数数题读 `say` 文本 | Tingting（中文） |
+| 看图乐园题干（66 题） | 66 | `qimeng_<单元>_<序号>.mp3` | 读题干，例：`qimeng_animals_1.mp3` → "小猫在哪里？点一点它"；数数/影子题读 `say` 文本；比大小/找一找读 prompt | Tingting（中文） |
 | 界面固定语音 | 7 | `ui_*.mp3` | 夸奖 `ui_praise_1/2`、鼓励 `ui_oops_1`、指令 `ui_read`/`ui_look`/`ui_win`/`ui_lose` | Tingting（中文） |
 
 - 格式：MP3（32 kbps CBR / 22.05 kHz / 单声道），已裁掉首尾静音。
 - 识字的多音字按「首个组词」的读音（如 `发` → "发，头发" 读 fà；`乐` → "乐，乐器" 类）。
 - 英语只生成非字母题（字母大小写 26 题不生成音频）。
 - 游戏题干 key 由题目 id 把 `:` 换成 `_`（`game:spot_zi:日` → `game_spot_zi_日`）；
-  看图乐园同理（`qimeng:animals:1` → `qimeng_animals_1`，`qimeng:count:1` → `qimeng_count_1`）。
+  看图乐园同理（`qimeng:animals:1` → `qimeng_animals_1`，`qimeng:count:1` → `qimeng_count_1`，`qimeng:shadows:1` → `qimeng_shadows_1` 等）。
 
 ## 题目里的引用
 

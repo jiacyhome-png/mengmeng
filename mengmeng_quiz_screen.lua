@@ -53,6 +53,7 @@ local GameCell = InputContainer:extend{
     width = 120,
     height = 100,
     label = "",
+    icon_key = nil, -- 非空时画卡通图标（图片版找一找），label 仅作逻辑/测试用
     state = "open", -- hidden | open | shown | matched | wrong
     font_name = "cfont",
     on_tap = nil,
@@ -72,14 +73,22 @@ function GameCell:init()
     end
     local border = math.max(2, Screen:scaleBySize(2))
     local shown_text = (self.state == "hidden") and "?" or tostring(self.label)
-    local label_w = UI.makeFittedText(
-        shown_text,
-        self.font_name,
-        math.floor(Screen:scaleBySize(30)),
-        self.width - border * 2 - 8,
-        self.height - border * 2 - 8,
-        { bold = true, fgcolor = fg }
-    )
+    local content
+    if self.icon_key and self.state ~= "hidden" then
+        local icon_px = math.max(24, math.min(self.width, self.height) - border * 2 - 8)
+        local icon_w = Icons.make(self.icon_key, icon_px)
+        if icon_w then content = icon_w end
+    end
+    if not content then
+        content = UI.makeFittedText(
+            shown_text,
+            self.font_name,
+            math.floor(Screen:scaleBySize(30)),
+            self.width - border * 2 - 8,
+            self.height - border * 2 - 8,
+            { bold = true, fgcolor = fg }
+        )
+    end
     self.frame = FrameContainer:new{
         bordersize = border,
         color = Blitbuffer.COLOR_BLACK,
@@ -89,7 +98,7 @@ function GameCell:init()
         margin = 0,
         CenterContainer:new{
             dimen = Geom:new{ w = self.width - border * 2, h = self.height - border * 2 },
-            label_w,
+            content,
         },
     }
     self.dimen = self.frame:getSize()
@@ -532,7 +541,10 @@ function QuizScreen:renderPicChoice(q, max_w, max_h)
                 row[#row + 1] = UI.PicButton:new{
                     width = bw,
                     height = bh,
-                    icon_factory = function(px) return Icons.make(o.icon, px) end,
+                    icon_factory = function(px)
+                        local sc = tonumber(o.scale) or 1
+                        return Icons.make(o.icon, math.max(16, math.floor(px * sc)))
+                    end,
                     label = o.label or "",
                     font_name = self.font_name,
                     callback = function()
@@ -618,6 +630,7 @@ function QuizScreen:renderGame(q, max_w, max_h)
         st = Game.new(q, game_opts)
         self._game_state = st
     end
+    local g = q.game or {}
     local cells = st.cells or {}
     local win_show = st.show_all == true
 
@@ -662,6 +675,7 @@ function QuizScreen:renderGame(q, max_w, max_h)
                     width = cell_w,
                     height = cell_h,
                     label = Game.cellLabel(cells[idx]),
+                    icon_key = g.pic and tostring(cells[idx]) or nil,
                     state = Game.cellState(st, idx),
                     font_name = self.font_name,
                     on_tap = function()

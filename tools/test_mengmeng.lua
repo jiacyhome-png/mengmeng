@@ -62,8 +62,13 @@ local function run()
                 for oi, o in ipairs(q.options) do
                     check(type(o) == "table" and type(o.icon) == "string" and o.icon ~= "",
                         "pic_choice option icon: " .. q.id .. "#" .. oi)
-                    check(not seen_icon[o.icon], "duplicate pic_choice icon: " .. q.id .. " " .. o.icon)
-                    seen_icon[o.icon] = true
+                    if o.scale ~= nil then
+                        check(type(o.scale) == "number" and o.scale > 0 and o.scale <= 2,
+                            "pic_choice option scale range: " .. q.id .. "#" .. oi)
+                    end
+                    local okey = o.icon .. "|" .. tostring(o.scale or 1)
+                    check(not seen_icon[okey], "duplicate pic_choice option: " .. q.id .. " " .. okey)
+                    seen_icon[okey] = true
                 end
                 check(q.options[q.answer] ~= nil, "pic_choice answer in range: " .. q.id)
             end
@@ -179,6 +184,49 @@ local function run()
         if not (o and o.icon == q.visual_icon) then qm_ans_ok = false end
     end
     check(qm_ans_ok, "qimeng count answer matches visual_icon dots")
+
+    local function find_q(qs, id)
+        for _, q in ipairs(qs) do
+            if q.id == id then return q end
+        end
+        return nil
+    end
+    local qm_sh = Registry.getUnitQuestions(qimeng_mod, "shadows")
+    check(#qm_sh == 8, "qimeng shadows unit has 8 questions")
+    for _, q in ipairs(qm_sh) do
+        check(type(q.visual_icon) == "string" and q.visual_icon:find("^shadow_") ~= nil,
+            "shadow question visual_icon is shadow_*: " .. q.id)
+        check(q.options[q.answer] ~= nil, "shadow answer in range: " .. q.id)
+    end
+    local qm_cmp = Registry.getUnitQuestions(qimeng_mod, "compare")
+    check(#qm_cmp == 8, "qimeng compare unit has 8 questions")
+    local c1 = find_q(qm_cmp, "qimeng:compare:1")
+    check(c1 and c1.options[c1.answer].label == "大" and c1.options[c1.answer].scale == 1.0,
+        "compare:1 asks for the big apple (scale 1.0)")
+    local c3 = find_q(qm_cmp, "qimeng:compare:3")
+    check(c3 and c3.options[c3.answer].label == "小" and c3.options[c3.answer].scale == 0.45,
+        "compare:3 asks for the small orange (scale 0.45)")
+    local c5 = find_q(qm_cmp, "qimeng:compare:5")
+    check(c5 and c5.options[c5.answer].label == "长" and c5.options[c5.answer].icon == "long",
+        "compare:5 asks for the long bar")
+    local c8 = find_q(qm_cmp, "qimeng:compare:8")
+    check(c8 and c8.options[c8.answer].label == "矮" and c8.options[c8.answer].icon == "low",
+        "compare:8 asks for the short pillar")
+    local qm_find = Registry.getUnitQuestions(qimeng_mod, "find")
+    check(#qm_find == 5, "qimeng find unit has 5 questions")
+    for _, q in ipairs(qm_find) do
+        check(q.kind == "game" and q.game and q.game.kind == "spot" and q.game.pic == true,
+            "find question is a picture spot game: " .. q.id)
+        local cnt = 0
+        for _, c in ipairs(q.game.cells) do
+            if tostring(c) == tostring(q.game.targets[1]) then cnt = cnt + 1 end
+        end
+        check(cnt >= 2, "find game has at least 2 target cells: " .. q.id)
+    end
+    local f1 = find_q(qm_find, "qimeng:find:1")
+    local cat_n = 0
+    for _, c in ipairs(f1.game.cells) do if c == "cat" then cat_n = cat_n + 1 end end
+    check(cat_n == 3, "find:1 has exactly 3 cat cells")
     local math_qs = Registry.getUnitQuestions(mod_by_id(modules, "shuxue"), "add")
     check(#math_qs == 45, "10以内加法 45 题")
     local found_sum = false

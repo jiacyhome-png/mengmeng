@@ -238,6 +238,30 @@ for _, mod in ipairs(modules) do
                         if avail < #targets then
                             issue("MED", where, string.format("目标数 %d 多于可点格 %d", #targets, avail))
                         end
+                        if g.pic then
+                            -- 图片版找一找：格子/目标都是图标 key，确认图片存在
+                            local seen_ic = {}
+                            for _, c in ipairs(cells) do
+                                local key = tostring(c)
+                                if not seen_ic[key] then
+                                    seen_ic[key] = true
+                                    local f = io.open(plugin_path .. "/images/" .. key .. ".png", "rb")
+                                    if not f then
+                                        issue("HIGH", where, "图片格子 icon 不存在: " .. key)
+                                    else
+                                        f:close()
+                                    end
+                                end
+                            end
+                            for _, t in ipairs(targets) do
+                                local f = io.open(plugin_path .. "/images/" .. tostring(t) .. ".png", "rb")
+                                if not f then
+                                    issue("HIGH", where, "图片目标 icon 不存在: " .. tostring(t))
+                                else
+                                    f:close()
+                                end
+                            end
+                        end
                         w(string.format("[%s] %s (找一找, %d 格, 目标 %d 个, 最多错 %s)",
                             q.id, q.prompt, #cells, #targets, tostring(g.max_wrong or 3)))
                         w("    格子: " .. table.concat((function()
@@ -291,10 +315,14 @@ for _, mod in ipairs(modules) do
                     if type(o) ~= "table" or type(o.icon) ~= "string" or o.icon == "" then
                         issue("HIGH", where, "图片选项 " .. oi .. " 缺少 icon")
                     else
-                        if seen[o.icon] then
-                            issue("HIGH", where, "图片选项重复 icon「" .. o.icon .. "」")
+                        local okey = o.icon .. "|" .. tostring(o.scale or 1)
+                        if seen[okey] then
+                            issue("HIGH", where, "图片选项重复「" .. okey .. "」")
                         end
-                        seen[o.icon] = true
+                        seen[okey] = true
+                        if o.scale ~= nil and (type(o.scale) ~= "number" or o.scale <= 0 or o.scale > 2) then
+                            issue("HIGH", where, "图片选项 scale 异常: " .. tostring(o.scale))
+                        end
                         local f = io.open(plugin_path .. "/images/" .. o.icon .. ".png", "rb")
                         if not f then
                             issue("HIGH", where, "图片 icon 不存在: " .. o.icon)

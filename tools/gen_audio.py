@@ -8,7 +8,7 @@
       key = yingyu_<word>     例：audio/yingyu_cat.mp3 ← "cat"
   - 游戏题干（modules/game.lua 的 83 题）：读出题干，例 game_spot_zi_日 ← "找出「日」"
   - UI 固定语音（夸奖/鼓励/指令）：ui_praise_1、ui_oops_1、ui_read …
-  - 看图乐园（modules/qimeng.lua 的 45 题）：读 say/prompt，例 qimeng_animals_1 ← "小猫在哪里？点一点它"
+  - 看图乐园（modules/qimeng.lua 的 66 题）：读 say/prompt，例 qimeng_animals_1 ← "小猫在哪里？点一点它"
 
 格式：MP3（32 kbps CBR / 22.05 kHz / 单声道），与设备端 gst-launch + mad 解码链匹配。
 
