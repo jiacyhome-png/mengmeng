@@ -7,6 +7,8 @@ from lupa import LuaRuntime
 PLUGIN_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEST_FILES = [
     os.path.join(os.path.dirname(__file__), "test_mengmeng.lua"),
+    os.path.join(os.path.dirname(__file__), "test_game.lua"),
+    os.path.join(os.path.dirname(__file__), "test_audio.lua"),
     os.path.join(os.path.dirname(__file__), "test_ui_smoke.lua"),
 ]
 

@@ -136,6 +136,51 @@ local UNITS = {
     }
 }
 
+-- 卡通图标映射：具体名词配图帮助记忆；抽象字留空（纯田字格卡）。
+local CHAR_ICONS = {
+    ["日"] = "sun", ["月"] = "moon", ["星"] = "star", ["天"] = "sky", ["地"] = "ground",
+    ["山"] = "mountain", ["水"] = "water", ["火"] = "fire", ["风"] = "wind", ["雨"] = "rain",
+    ["云"] = "cloud", ["雪"] = "snow", ["花"] = "flower", ["草"] = "grass", ["树"] = "tree",
+    ["石"] = "stone", ["田"] = "field", ["土"] = "soil", ["金"] = "gold", ["光"] = "light",
+    ["人"] = "person", ["口"] = "mouth", ["眼"] = "eye", ["耳"] = "ear", ["鼻"] = "nose",
+    ["手"] = "hand", ["足"] = "foot", ["头"] = "head", ["心"] = "heart", ["牙"] = "tooth",
+    ["脸"] = "smile", ["发"] = "hair", ["身"] = "body", ["腿"] = "leg", ["指"] = "finger",
+        ["爸"] = "dad", ["妈"] = "mom", ["爷"] = "grandpa", ["奶"] = "grandma",
+    ["哥"] = "brother", ["姐"] = "sister", ["弟"] = "boy", ["妹"] = "girl",
+    ["家"] = "house", ["门"] = "door", ["窗"] = "window", ["床"] = "bed",
+    ["书"] = "book", ["笔"] = "pen", ["衣"] = "shirt", ["鞋"] = "shoe", ["帽"] = "hat",
+    ["饭"] = "bowl", ["菜"] = "vegetable", ["杯"] = "cup",
+    ["猫"] = "cat", ["狗"] = "dog", ["鸟"] = "bird", ["鱼"] = "fish", ["牛"] = "cow",
+    ["羊"] = "sheep", ["马"] = "horse", ["鸡"] = "chicken", ["鸭"] = "duck",
+    ["兔"] = "rabbit", ["熊"] = "bear", ["象"] = "elephant", ["虎"] = "tiger",
+    ["狮"] = "lion", ["猴"] = "monkey", ["蛇"] = "snake", ["蛙"] = "frog", ["蝶"] = "butterfly",
+    ["圆"] = "circle", ["方"] = "square", ["角"] = "triangle", ["大"] = "big",
+    ["小"] = "small", ["长"] = "long", ["短"] = "short", ["高"] = "tall", ["矮"] = "low",
+    ["一"] = "n1", ["二"] = "n2", ["三"] = "n3", ["四"] = "n4", ["五"] = "n5",
+    ["六"] = "n6", ["七"] = "n7", ["八"] = "n8", ["九"] = "n9", ["十"] = "n10",
+    ["上"] = "arrow_up", ["下"] = "arrow_down", ["左"] = "arrow_left", ["右"] = "arrow_right",
+    ["前"] = "chev_fwd", ["后"] = "chev_back", ["里"] = "inside", ["外"] = "outside",
+    ["中"] = "middle", ["半"] = "half",
+    ["走"] = "walk", ["跑"] = "run", ["跳"] = "jump_rope", ["飞"] = "plane", ["游"] = "swim",
+    ["唱"] = "music", ["读"] = "book", ["画"] = "palette", ["笑"] = "smile",
+    ["看"] = "magnifier", ["听"] = "ear", ["玩"] = "ball",
+    ["晴"] = "sun", ["阴"] = "cloud", ["雷"] = "lightning",
+    ["热"] = "hot", ["冷"] = "cold", ["暖"] = "warm", ["凉"] = "cool", ["冰"] = "ice",
+    ["车"] = "car", ["船"] = "boat", ["桥"] = "bridge", ["路"] = "road",
+    ["灯"] = "streetlamp", ["站"] = "station", ["骑"] = "bike", ["医"] = "medical",
+    ["院"] = "hospital", ["校"] = "school", ["师"] = "teacher", ["店"] = "shop",
+    ["园"] = "park", ["街"] = "street", ["塔"] = "tower", ["房"] = "house",
+    ["城"] = "city", ["市"] = "shop",
+    ["礼"] = "gift", ["谢"] = "thank", ["帮"] = "handshake", ["友"] = "friend",
+    ["爱"] = "heart", ["诚"] = "check", ["勇"] = "shield", ["和"] = "dove",
+    ["平"] = "scales", ["喜"] = "smile", ["乐"] = "music", ["安"] = "house", ["福"] = "lantern",
+}
+local UNIT_ICONS = {
+    nature = "forest", body = "smile", family = "house", animals = "paw",
+    colors = "rainbow", numbers = "tenframe", actions = "weather",
+    city = "city", virtue = "heart",
+}
+
 local function buildQuestions(unit_id)
     local qs = {}
     for _, u in ipairs(UNITS) do
@@ -149,6 +194,9 @@ local function buildQuestions(unit_id)
                     hint = words,
                     explain = char .. "（" .. words .. "）",
                     visual = { grid = true },
+                    icon = CHAR_ICONS[char],
+                    -- 朗读音频 key（audio/shizi_<字>.mp3，内容 "字，首个组词"）
+                    audio = "shizi_" .. char,
                 }
             end
         end
@@ -160,11 +208,12 @@ return {
     id = "shizi",
     name = "识字",
     badge = "字",
+    icon = "book",
     desc = "大字认读与组词",
     order = 10,
     units = (function()
         local out = {}
-        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title } end
+        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
         return out
     end)(),
     getQuestions = function(unit_id) return buildQuestions(unit_id) end,

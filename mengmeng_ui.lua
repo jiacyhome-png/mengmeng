@@ -17,48 +17,15 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 local Screen = Device.screen
+local Util = require("mengmeng_util")
 
 local UI = {}
 
--- Wall-clock seconds (monotonic).
---
--- CRITICAL: KOReader ships its clock as "ui/time" (NOT "time"), and time.now()
--- returns an *fts fixed-point* value that MUST be converted via time.to_s().
---
--- NEVER fall back to os.clock(): that is *CPU time*, which barely advances while
--- an e-ink device sleeps waiting for touch. Using it made every debounce window
--- swallow real taps ("question 2 won't advance" / "game cells won't respond").
-local ok_time, KOTime = pcall(require, "ui/time")
-local ok_socket, socket = pcall(require, "socket")
-
-function UI.nowSec()
-    if ok_time and type(KOTime) == "table"
-        and type(KOTime.now) == "function" and type(KOTime.to_s) == "function" then
-        local ok, secs = pcall(function() return KOTime.to_s(KOTime.now()) end)
-        if ok and type(secs) == "number" then return secs end
-    end
-    if ok_socket and type(socket) == "table" and type(socket.gettime) == "function" then
-        local ok, secs = pcall(socket.gettime)
-        if ok and type(secs) == "number" then return secs end
-    end
-    -- Last resort: wall clock (1s resolution). Still far safer than CPU time,
-    -- which stalls whenever the device idles.
-    return os.time()
-end
-
-function UI.getCjkFont(preferred)
-    if preferred and preferred ~= "" and Font:getFace(preferred, 24) then
-        return preferred
-    end
-    for _, c in ipairs({
-        "noto/NotoSansCJKsc-Regular.otf",
-        "NotoSansCJKsc-Regular.otf",
-        "cfont",
-    }) do
-        if Font:getFace(c, 24) then return c end
-    end
-    return "cfont"
-end
+-- 时钟 / CJK 字体 / 延时调度移到了 mengmeng_util.lua（无 widget 依赖）；
+-- 这里保留同名委托，老调用方（QuizScreen 等）无需改动。
+UI.nowSec = Util.nowSec
+UI.getCjkFont = Util.getCjkFont
+UI.scheduleIn = Util.scheduleIn
 
 -- Build a TextWidget that fits inside max_w x max_h without clipping.
 function UI.makeFittedText(text, font_name, desired_px, max_w, max_h, opts)
@@ -145,10 +112,14 @@ end
 UI.ProgressTrack = ProgressTrack
 
 -- Large high-contrast tappable button (used for home cards and answers).
+-- icon_factory(px) -> widget|nil: 可选，由调用方提供"给定像素尺寸的图标控件"
+--   （UI 层不依赖具体图标加载器；为空时用 badge 单字或纯文字兜底）。
+-- hold_callback: long-press action (used by the unit screen cards).
 local BigButton = InputContainer:extend{
     width = 300,
     height = 120,
     badge = nil,
+    icon_factory = nil,
     title = "",
     subtitle = "",
     stats_line = "",
@@ -157,6 +128,7 @@ local BigButton = InputContainer:extend{
     bold = false,
     tap_debounce_ms = 140,
     callback = nil,
+    hold_callback = nil,
 }
 
 function BigButton:init()
@@ -169,8 +141,28 @@ function BigButton:init()
     local left = nil
     local gap = 0
     local text_w = inner_w - pad * 2
-    if self.badge then
-        local badge_size = math.min(math.floor(inner_h * 0.66), math.floor(inner_w * 0.26))
+    local badge_size = math.min(math.floor(inner_h * 0.66), math.floor(inner_w * 0.26))
+    local icon_w = nil
+    if self.icon_factory then
+        local ok, w = pcall(self.icon_factory, badge_size - 8)
+        if ok then icon_w = w end
+    end
+    if icon_w then
+        gap = math.floor(Screen:scaleBySize(16))
+        left = FrameContainer:new{
+            bordersize = math.max(2, Screen:scaleBySize(2)),
+            color = Blitbuffer.COLOR_BLACK,
+            background = Blitbuffer.COLOR_WHITE,
+            radius = Screen:scaleBySize(8),
+            padding = 0,
+            margin = 0,
+            CenterContainer:new{
+                dimen = Geom:new{ w = badge_size - 4, h = badge_size - 4 },
+                icon_w,
+            },
+        }
+        text_w = math.max(100, inner_w - pad * 2 - badge_size - gap)
+    elseif self.badge then
         gap = math.floor(Screen:scaleBySize(16))
         local badge_text = UI.makeFittedText(
             self.badge, self.font_name,
@@ -249,6 +241,11 @@ function BigButton:init()
             GestureRange:new{ ges = "tap", range = function() return self.dimen end },
         },
     }
+    if self.hold_callback then
+        self.ges_events.HoldCard = {
+            GestureRange:new{ ges = "hold", range = function() return self.dimen end },
+        }
+    end
 end
 
 function BigButton:onTapButton()
@@ -260,12 +257,52 @@ function BigButton:onTapButton()
     if self.callback then self.callback() end
     return true
 end
+
+function BigButton:onHoldCard()
+    if self.hold_callback then self.hold_callback() end
+    return true
+end
 UI.BigButton = BigButton
 
 function UI.setDirty(widget, mode)
     UIManager:setDirty(widget, function()
         return mode or "ui", widget.dimen
     end)
+end
+
+-- 统一的卡片网格布局（首页 / 二级目录共用）：
+--   items: 列表；opts = { content_w, card_h, gap, cols, make_card(item, idx, card_w, card_h, r, c) }
+--   返回 { widget = VerticalGroup, rows, cols, card_w, gap }；cols 默认竖屏 2 / 横屏 3。
+function UI.buildCardGrid(items, opts)
+    items = items or {}
+    opts = opts or {}
+    local cols = opts.cols or ((Screen:getWidth() > Screen:getHeight()) and 3 or 2)
+    cols = math.max(1, cols)
+    local gap = opts.gap or math.floor(Screen:scaleBySize(14))
+    local content_w = opts.content_w or Screen:getWidth()
+    local card_w = math.floor((content_w - gap * (cols - 1)) / cols)
+    local rows = math.max(1, math.ceil(#items / cols))
+    local grid = VerticalGroup:new{ align = "center" }
+    for r = 0, rows - 1 do
+        local row = HorizontalGroup:new{ align = "center" }
+        for c = 0, cols - 1 do
+            local idx = r * cols + c + 1
+            local item = items[idx]
+            if item and opts.make_card then
+                row[#row + 1] = opts.make_card(item, idx, card_w, opts.card_h, r, c)
+            else
+                row[#row + 1] = HorizontalSpan:new{ width = card_w }
+            end
+            if c < cols - 1 then
+                row[#row + 1] = HorizontalSpan:new{ width = gap }
+            end
+        end
+        grid[#grid + 1] = row
+        if r < rows - 1 then
+            grid[#grid + 1] = VerticalSpan:new{ width = gap }
+        end
+    end
+    return { widget = grid, rows = rows, cols = cols, card_w = card_w, gap = gap }
 end
 
 return UI

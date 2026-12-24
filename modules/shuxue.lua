@@ -304,15 +304,22 @@ local UNITS = {
     { id = "mul", title = "第10关 · 乘法小启蒙", build = makeMulIntroQuestions },
 }
 
+local UNIT_ICONS = {
+    add = "plus", sub = "minus", cmp = "scales", count = "n5",
+    sum10 = "tenframe", add20 = "plus", sub20 = "minus",
+    pattern = "cards", clock = "clock", mul = "times",
+}
+
 return {
     id = "shuxue",
     name = "数学",
     badge = "数",
+    icon = "abacus",
     desc = "加减法比大小凑十",
     order = 40,
     units = (function()
         local out = {}
-        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title } end
+        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
         return out
     end)(),
     getQuestions = function(unit_id, opts)

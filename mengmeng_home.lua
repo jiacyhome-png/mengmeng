@@ -7,8 +7,6 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan = require("ui/widget/horizontalspan")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local TextWidget = require("ui/widget/textwidget")
 local TitleBar = require("ui/widget/titlebar")
@@ -17,6 +15,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Font = require("ui/font")
 local UI = require("mengmeng_ui")
+local Icons = require("mengmeng_icons")
 local Screen = Device.screen
 
 local function formatStats(s)
@@ -118,41 +117,31 @@ function MengmengHomeScreen:rebuild(skip_dirty)
     )
     card_h = math.max(card_h, math.floor(Screen:scaleBySize(105)))
 
-    local grid_rows = VerticalGroup:new{ align = "center" }
-    for r = 0, rows - 1 do
-        local row = HorizontalGroup:new{ align = "center" }
-        for c = 0, cols - 1 do
-            local idx = r * cols + c + 1
-            local mod = self.modules[idx]
-            if mod then
-                local s = summaries[mod.id]
-                row[#row + 1] = UI.BigButton:new{
-                    width = card_w,
-                    height = card_h,
-                    badge = mod.badge,
-                    title = mod.name,
-                    subtitle = mod.desc,
-                    stats_line = formatStats(s),
-                    font_name = font_name,
-                    bold = true,
-                    background = (r + c) % 2 == 0
-                        and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_GRAY_E,
-                    callback = function()
-                        if self.on_select_module then self.on_select_module(mod) end
-                    end,
-                }
-            else
-                row[#row + 1] = HorizontalSpan:new{ width = card_w }
-            end
-            if c < cols - 1 then
-                row[#row + 1] = HorizontalSpan:new{ width = gap }
-            end
-        end
-        grid_rows[#grid_rows + 1] = row
-        if r < rows - 1 then
-            grid_rows[#grid_rows + 1] = VerticalSpan:new{ width = gap }
-        end
-    end
+    local grid = UI.buildCardGrid(self.modules, {
+        content_w = content_w, card_h = card_h, gap = gap, cols = cols,
+        make_card = function(mod, _idx, cw, ch, r, c)
+            local s = summaries[mod.id]
+            return UI.BigButton:new{
+                width = cw,
+                height = ch,
+                badge = mod.badge,
+                icon_factory = mod.icon and function(px)
+                    return Icons.make(mod.icon, px)
+                end or nil,
+                title = mod.name,
+                subtitle = mod.desc,
+                stats_line = formatStats(s),
+                font_name = font_name,
+                bold = true,
+                background = (r + c) % 2 == 0
+                    and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_GRAY_E,
+                callback = function()
+                    if self.on_select_module then self.on_select_module(mod) end
+                end,
+            }
+        end,
+    })
+    local grid_rows = grid.widget
 
     local tip = TextWidget:new{
         text = "点选一个主题开始 · 左上角菜单可查看统计与设置",

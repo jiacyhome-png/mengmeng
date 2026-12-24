@@ -113,4 +113,21 @@ function Rewards.recordAnswer(state, is_correct)
     }
 end
 
+-- 事务化记分：内部完成"先快照再记分"，返回 reward 与 tx 令牌；
+-- 未提交的答案被"撤销"时用 Rewards.rollback(state, tx) 回滚，
+-- 这样 UI 层不再自己拼 snapshot/restore 协议（奖励规则内聚在本模块）。
+function Rewards.applyAnswer(state, is_known)
+    local tx = { before = Rewards.snapshot(state) }
+    local reward = Rewards.recordAnswer(state, is_known)
+    tx.after = Rewards.snapshot(state)
+    return reward, tx
+end
+
+-- 回滚一次 Rewards.applyAnswer 的效果；成功返回 true。
+function Rewards.rollback(state, tx)
+    if not state or type(tx) ~= "table" or not tx.before then return false end
+    Rewards.restore(state, tx.before)
+    return true
+end
+
 return Rewards

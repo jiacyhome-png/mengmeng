@@ -125,6 +125,39 @@ local function pickOptions(items, idx, extractor, correct_value, seed)
     return opts, answer
 end
 
+-- 卡通图标：仅挂在「中文→英文」题上（看图选词），英文题干题不配图以免泄答。
+-- 朗读音频：仅挂在「英文题干」题上（读一遍英文单词，帮助对照）；中文题干题不读音，
+-- 否则相当于直接把答案读出来。
+local EN_ICONS = {
+    cat = "cat", dog = "dog", bird = "bird", fish = "fish", duck = "duck",
+    pig = "pig", cow = "cow", horse = "horse", rabbit = "rabbit",
+    monkey = "monkey", tiger = "tiger", elephant = "elephant",
+    apple = "apple", banana = "banana", orange = "orange", pear = "pear",
+    grape = "grape", peach = "peach", lemon = "lemon", melon = "melon",
+    one = "n1", two = "n2", three = "n3", four = "n4", five = "n5",
+    six = "n6", seven = "n7", eight = "n8", nine = "n9", ten = "n10",
+    head = "head", eye = "eye", ear = "ear", nose = "nose", mouth = "mouth",
+    hand = "hand", foot = "foot", hair = "hair", face = "smile",
+    arm = "arm", leg = "leg", tooth = "tooth",
+    dad = "dad", mum = "mom", grandpa = "grandpa", grandma = "grandma",
+    brother = "brother", sister = "sister", baby = "baby", friend = "friend",
+    hello = "wave", bye = "wave", thanks = "thank", sorry = "sad",
+    yes = "check", no = "cross", run = "run", jump = "jump_rope",
+    walk = "walk", sing = "music", dance = "dance", read = "book",
+    rice = "bowl", bread = "bread", milk = "milk", egg = "egg",
+    water = "water_glass", juice = "juice", cake = "cake", noodles = "noodles",
+    candy = "candy", cookie = "cookie", tea = "tea", cheese = "cheese",
+    soup = "soup", honey = "honey",
+    car = "car", bus = "bus", bike = "bike", train = "train", plane = "plane",
+    boat = "boat", ship = "ship", subway = "subway", taxi = "taxi",
+    rocket = "rocket", truck = "truck", scooter = "scooter",
+}
+local UNIT_ICONS = {
+    letters = "abc_blocks", animals = "paw", fruits = "apple", colors = "rainbow",
+    numbers = "tenframe", body = "smile", family = "house", greetings = "thank",
+    food = "bowl", traffic = "car",
+}
+
 local function buildQuestions(unit_id)
     local qs = {}
     for _, u in ipairs(UNITS) do
@@ -149,6 +182,7 @@ local function buildQuestions(unit_id)
                             kind = "choice",
                             prompt = "「" .. en .. "」的中文意思是？",
                             hint = "读一读，选一选",
+                            audio = "yingyu_" .. en, -- 读英文单词（题干已显示拼写，不泄答）
                             options = opts,
                             answer = ans,
                             explain = en .. " = " .. cn,
@@ -160,6 +194,7 @@ local function buildQuestions(unit_id)
                             kind = "choice",
                             prompt = "「" .. cn .. "」的英文是？",
                             hint = "选一选对应的单词",
+                            icon = EN_ICONS[en],
                             options = opts,
                             answer = ans,
                             explain = cn .. " = " .. en,
@@ -176,11 +211,12 @@ return {
     id = "yingyu",
     name = "英语",
     badge = "A",
+    icon = "abc_blocks",
     desc = "字母单词与中英互译",
     order = 50,
     units = (function()
         local out = {}
-        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title } end
+        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
         return out
     end)(),
     getQuestions = function(unit_id) return buildQuestions(unit_id) end,

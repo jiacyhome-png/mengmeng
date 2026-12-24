@@ -14,6 +14,7 @@ end
 -- Controllable wall clock; os.clock() is deliberately never advanced.
 local fake_now = 1000000.0
 local scheduled_tasks = {}
+local shown_widgets = {}
 
 -- Mock the REAL KOReader module name ("ui/time"), not "time".
 -- Its now() returns an *fts fixed-point* value, exactly like the device:
@@ -143,15 +144,26 @@ function Device:hasFrontlight() return false end
 local UIManager = {
     setDirty = function() end,
     close = function() end,
-    show = function() end,
+    show = function(_, w) shown_widgets[#shown_widgets + 1] = w end,
     nextTick = function(_, fn) if fn then fn() end end,
-    scheduleIn = function(_, delay, fn) scheduled_tasks[#scheduled_tasks + 1] = fn end,
+    scheduleIn = function(_, delay, fn) scheduled_tasks[#scheduled_tasks + 1] = { delay = delay, fn = fn } end,
 }
 local ButtonDialog = makeClass(Widget)
 function ButtonDialog:init() self.dimen = { w = 600, h = 400 } end
 local TitleBar = makeClass(Widget)
 function TitleBar:init() self.dimen = { w = self.width or 1072, h = 110 } end
 function TitleBar:getHeight() return self.dimen.h end
+local ImageWidget = makeClass(Widget)
+function ImageWidget:init() self.dimen = { w = self.width or 10, h = self.height or 10 } end
+local ConfirmBox = makeClass(Widget)
+local InfoMessage = makeClass(Widget)
+local WidgetContainer = makeClass(InputContainer)
+local DataStorage = { getSettingsDir = function() return (os.getenv("TMPDIR") or "/tmp") end }
+local Dispatcher = {}
+local Event = { new = function(_, name) return { name = name } end }
+local FontList = { getFontList = function() return {} end }
+local ffiUtil = { fsyncOpenedFile = function() end, fsyncDirectory = function() end }
+local util = { splitFilePathName = function(p) return "", p end }
 
 local BB = {}
 for _, c in ipairs({ "COLOR_WHITE", "COLOR_BLACK", "COLOR_GRAY_E", "COLOR_GRAY_3", "COLOR_GRAY_D", "COLOR_DARK_GRAY" }) do
@@ -178,6 +190,16 @@ local mods = {
     ["ui/widget/verticalgroup"] = VerticalGroup,
     ["ui/widget/verticalspan"] = VerticalSpan,
     ["ui/widget/widget"] = Widget,
+    ["ui/widget/imagewidget"] = ImageWidget,
+    ["ui/widget/confirmbox"] = ConfirmBox,
+    ["ui/widget/infomessage"] = InfoMessage,
+    ["ui/widget/container/widgetcontainer"] = WidgetContainer,
+    ["datastorage"] = DataStorage,
+    ["dispatcher"] = Dispatcher,
+    ["ui/event"] = Event,
+    ["fontlist"] = FontList,
+    ["ffi/util"] = ffiUtil,
+    ["util"] = util,
 }
 for k, v in pairs(mods) do package.preload[k] = function() return v end end
 
@@ -187,13 +209,15 @@ local QuizScreen = require("mengmeng_quiz_screen")
 local SRS = require("mengmeng_srs")
 local Registry = require("mengmeng_registry")
 local Rewards = require("mengmeng_rewards")
+local Icons = require("mengmeng_icons")
+Icons.setDir(plugin_path .. "/images")
 
 Registry._test_files = { "shizi.lua", "pinyin.lua", "yuwen.lua", "shuxue.lua", "yingyu.lua", "game.lua" }
 local all_modules = Registry.load(plugin_path, loadfile)
 
 -- Traverse numeric child slots to collect interactive widgets.
 local function collectWidgets(root)
-    local buttons, cells, texts = {}, {}, {}
+    local buttons, cells, texts, icons = {}, {}, {}, {}
     local seen = {}
     local function walk(node)
         if type(node) ~= "table" or seen[node] then return end
@@ -205,13 +229,22 @@ local function collectWidgets(root)
         if node.text ~= nil and node.getSize ~= nil then
             texts[#texts + 1] = tostring(node.text)
         end
+        if node.file then icons[#icons + 1] = node end
         for i = 1, #node do
             if type(node[i]) == "table" then walk(node[i]) end
         end
         if node.frame and not seen[node.frame] then walk(node.frame) end
     end
     walk(root)
-    return buttons, cells, texts
+    return buttons, cells, texts, icons
+end
+
+-- Execute (and clear) all scheduled timers, like a UI tick after their delay.
+local function runScheduledTasks()
+    local tasks = scheduled_tasks
+    scheduled_tasks = {}
+    for _, t in ipairs(tasks) do t.fn() end
+    return tasks
 end
 
 local function tapNode(node)
@@ -330,6 +363,13 @@ local function run()
         local guard = 0
         while not g2._feedback and guard < 10 do
             guard = guard + 1
+            if g2._game_state and g2._game_state.show_all then
+                local vb
+                for _, b in ipairs(collectWidgets(g2)) do
+                    if type(b.title) == "string" and b.title:find("继续") then vb = b end
+                end
+                if vb then tapNode(vb) break end
+            end
             local _, cells = collectWidgets(g2)
             local tgt = (round == 1) and "花" or "石"
             for _, c in ipairs(cells) do
@@ -396,6 +436,13 @@ local function run()
                 local guard = 0
                 while not gs._feedback and guard < 30 do
                     guard = guard + 1
+                    if gs._game_state and gs._game_state.show_all then
+                        local vb
+                        for _, b in ipairs(collectWidgets(gs)) do
+                            if type(b.title) == "string" and b.title:find("继续") then vb = b end
+                        end
+                        if vb then tapNode(vb) break end
+                    end
                     fake_now = fake_now + 1
                     local _, cur_cells = collectWidgets(gs)
                     local tapped = false
@@ -416,6 +463,13 @@ local function run()
                 local guard = 0
                 while not gs._feedback and guard < 30 do
                     guard = guard + 1
+                    if gs._game_state and gs._game_state.show_all then
+                        local vb
+                        for _, b in ipairs(collectWidgets(gs)) do
+                            if type(b.title) == "string" and b.title:find("继续") then vb = b end
+                        end
+                        if vb then tapNode(vb) break end
+                    end
                     local st = gs._game_state
                     -- find two non-cleared numbers that sum to target
                     local pick_a, pick_b
@@ -457,13 +511,19 @@ local function run()
                 tapNode(mcells[idx2])
                 check(gs._game_state.lock == true and #gs._game_state.flips == 2, "mismatch locks board briefly")
                 -- Run scheduled close timer.
-                for _, fn in ipairs(scheduled_tasks) do fn() end
-                scheduled_tasks = {}
+                runScheduledTasks()
                 check(gs._game_state.lock == false and #gs._game_state.flips == 0, "cards flip back after timer, not locked forever")
                 -- Now solve all pairs by matching pair id.
                 local guard = 0
                 while not gs._feedback and guard < 50 do
                     guard = guard + 1
+                    if gs._game_state and gs._game_state.show_all then
+                        local vb
+                        for _, b in ipairs(collectWidgets(gs)) do
+                            if type(b.title) == "string" and b.title:find("继续") then vb = b end
+                        end
+                        if vb then tapNode(vb) break end
+                    end
                     local st2 = gs._game_state
                     local a, b
                     local function alreadyFlipped(idx)
@@ -526,6 +586,339 @@ local function run()
     for _, b in ipairs(fbtns2) do if b.title and b.title:find("继续") then tapNode(b) end end
     check(fs.session:progress().current == 2, "flashcard advanced")
     print("[PASS] UI-3. Flashcard feedback flow verified")
+
+    -- 4. Game win celebration: board stays face-up with a banner, "继续" advances
+    --    early, and the 3s auto-advance still fires (without double-submitting).
+    local gq
+    for _, u in ipairs(game_mod.units) do
+        if u.id == "match_pinyin" then gq = Registry.getUnitQuestions(game_mod, u.id)[1] end
+    end
+    check(gq ~= nil, "match_pinyin question available for win-display test")
+
+    local function solveMatchAll(gs, stop_on_win)
+        local guard = 0
+        while not gs._feedback and guard < 60 do
+            guard = guard + 1
+            local st2 = gs._game_state
+            if st2 and st2.show_all then
+                if stop_on_win then break end
+                local vb
+                for _, b in ipairs(collectWidgets(gs)) do
+                    if type(b.title) == "string" and b.title:find("继续") then vb = b end
+                end
+                check(vb ~= nil, "win-state continue button present")
+                local _, _, wtexts = collectWidgets(gs)
+                check(table.concat(wtexts, "|"):find("太棒啦", 1, true),
+                    "celebration banner shown during win display")
+                tapNode(vb)
+            else
+                local a, b
+                for i = 1, #st2.cells do
+                    local pi = st2.cells[i].pair
+                    if not st2.matched[pi] then
+                        for j = i + 1, #st2.cells do
+                            if st2.cells[j].pair == pi and not st2.matched[pi] then a, b = i, j break end
+                        end
+                    end
+                    if a then break end
+                end
+                check(a and b, "unmatched pair remains")
+                fake_now = fake_now + 1
+                local _, cc = collectWidgets(gs)
+                tapNode(cc[a])
+                fake_now = fake_now + 1
+                _, cc = collectWidgets(gs)
+                tapNode(cc[b])
+            end
+        end
+    end
+
+    -- early-continue path
+    fake_now = fake_now + 10
+    scheduled_tasks = {}
+    local ws, wsess = makeQuizScreen({ gq }, "win early")
+    solveMatchAll(ws, false)
+    check(ws._feedback ~= nil and ws._feedback.correct == true, "early continue submits correct answer")
+    local cur_before = wsess:progress().current
+    runScheduledTasks()
+    check(wsess:progress().current == cur_before, "stale win timer does not double-advance")
+
+    -- auto path: solve until win display, then let the 3s timer fire
+    fake_now = fake_now + 10
+    scheduled_tasks = {}
+    local aw, awsess = makeQuizScreen({ gq }, "win auto")
+    solveMatchAll(aw, true)
+    check(aw._game_state and aw._game_state.show_all, "win display entered (board face-up)")
+    local _, _, awtexts = collectWidgets(aw)
+    check(table.concat(awtexts, "|"):find("太棒啦", 1, true), "banner visible on win display")
+    check(#scheduled_tasks >= 1, "3s auto-advance scheduled on win")
+    check(math.abs((scheduled_tasks[#scheduled_tasks].delay or 0) - 3.0) < 1e-6,
+        "win display delay is 3.0s (got " .. tostring(scheduled_tasks[#scheduled_tasks].delay) .. ")")
+    fake_now = fake_now + 3.0
+    runScheduledTasks()
+    check(aw._feedback ~= nil and aw._feedback.correct == true, "auto-advance after 3s submits feedback")
+    print("[PASS] UI-4. Game win celebration: 3s face-up display + early continue + auto-advance")
+
+    -- 5. Unit screen: big icon cards, long-press management, pagination.
+    local UnitScreen = require("mengmeng_unit_screen")
+    local hold_fired = false
+    local units12 = {}
+    for i = 1, 12 do
+        units12[#units12 + 1] = {
+            title = "第" .. i .. "关 · 测试关",
+            icon_key = "star",
+            stats = "未学 10 / 10题",
+            callback = function() end,
+            hold_callback = function() hold_fired = true end,
+        }
+    end
+    local uscreen = UnitScreen:new{
+        entries = {
+            title = "识字",
+            subtitle = "已学 0 / 176 题 · 今日待复习 0",
+            specials = {
+                { title = "今日复习", icon_key = "clock", stats = "待复习 3 题", bold = true, callback = function() end },
+                { title = "错题本", icon_key = "cross", stats = "暂无错题", callback = function() end },
+                { title = "综合练习", icon_key = "book", stats = "未学 176 / 176题", callback = function() end },
+            },
+            units = units12,
+        },
+        on_open_settings = function() end,
+        on_close = function() end,
+    }
+    local ubtns, _, _, uicons = collectWidgets(uscreen)
+    check(#uicons >= 3, "unit screen renders cartoon icons: " .. #uicons)
+    local hold_btn
+    for _, b in ipairs(ubtns) do if b.hold_callback then hold_btn = b end end
+    check(hold_btn ~= nil, "unit cards carry hold gesture")
+    do
+        -- KOReader stores each gesture as a list: ges_events.<Name> = { GestureRange:new{ ges=... } }
+        local hold_ev = hold_btn.ges_events and hold_btn.ges_events.HoldCard
+        check(type(hold_ev) == "table" and hold_ev[1] and hold_ev[1].ges == "hold",
+            "hold gesture is registered with KOReader ges='hold'")
+        local tap_ev = hold_btn.ges_events and hold_btn.ges_events.TapButton
+        check(type(tap_ev) == "table" and tap_ev[1] and tap_ev[1].ges == "tap",
+            "tap gesture still registered")
+    end
+    check(type(hold_btn.onHoldCard) == "function", "hold handler onHoldCard exists")
+    hold_btn:onHoldCard()
+    check(hold_fired, "long-press triggers unit management dialog")
+    local next_btn
+    for _, b in ipairs(ubtns) do
+        if type(b.title) == "string" and b.title:find("下一页") then next_btn = b end
+    end
+    check(next_btn ~= nil, "pagination buttons shown for 12 units")
+    tapNode(next_btn)
+    local _, _, utexts2 = collectWidgets(uscreen)
+    check(table.concat(utexts2, "|"):find("第 2 / 2 页", 1, true), "page 2 reached after tapping next")
+    print("[PASS] UI-5. Unit screen: icon cards + long-press + pagination")
+
+    -- 6. Cartoon icons on flashcards / choices; absent when q.icon is nil.
+    local s6 = makeQuizScreen({ { id = "i:1", kind = "flashcard", prompt = "虎", hint = "老虎",
+        explain = "虎", visual = { grid = true }, icon = "tiger" } })
+    local _, _, _, i6 = collectWidgets(s6)
+    check(#i6 >= 1, "flashcard shows cartoon icon next to 虎")
+
+    local s7 = makeQuizScreen({ { id = "i:2", kind = "choice", prompt = "「猫」的英文是？",
+        options = { "cat", "dog", "bird" }, answer = 1, explain = "猫 = cat", icon = "cat" } })
+    local _, _, _, i7 = collectWidgets(s7)
+    check(#i7 >= 1, "choice shows cartoon icon beside prompt")
+    local s8 = makeQuizScreen({ { id = "i:3", kind = "flashcard", prompt = "日", hint = "日出", explain = "日" } })
+    local _, _, _, i8 = collectWidgets(s8)
+    check(#i8 == 0, "question without icon renders no image")
+    print("[PASS] UI-6. Cartoon icons attach to flashcards/choices only when provided")
+
+    -- 4b. Regression: undo / close during the 3s celebration must not let the
+    --     stale timer answer the (now previous) question.
+    fake_now = fake_now + 10
+    scheduled_tasks = {}
+    local pre_q = { id = "probe:1", kind = "choice", prompt = "1+1=?",
+        options = { "2", "3" }, answer = 1, explain = "1+1=2" }
+    local ua = makeQuizScreen({ pre_q, gq }, "win undo")
+    local correct_btn
+    for _, b in ipairs(collectWidgets(ua)) do if b.title == "2" then correct_btn = b end end
+    check(correct_btn ~= nil, "probe: first question rendered")
+    fake_now = fake_now + 1.0
+    tapNode(correct_btn)
+    check(ua._feedback ~= nil and ua._feedback.correct == true, "probe: first question answered")
+    fake_now = fake_now + 1.0
+    for _, b in ipairs(collectWidgets(ua)) do
+        if type(b.title) == "string" and b.title:find("继续下一题") then tapNode(b) break end
+    end
+    check(ua.session:progress().current == 2, "probe: advanced to the game question")
+    solveMatchAll(ua, true)
+    check(ua._game_state and ua._game_state.show_all, "probe: in celebration display")
+    fake_now = fake_now + 1.0
+    ua:undo()
+    check(ua.session:progress().current == 1, "undo during celebration returns to previous question")
+    check(ua._feedback == nil, "no feedback immediately after undo")
+    local stars_after_undo = ua.rewards_state.stars
+    fake_now = fake_now + 3.0
+    runScheduledTasks()
+    check(ua._feedback == nil, "stale win timer does NOT submit for the previous question")
+    check(ua.rewards_state.stars == stars_after_undo, "stars untouched by stale win timer")
+
+    fake_now = fake_now + 10
+    scheduled_tasks = {}
+    local cw = makeQuizScreen({ gq }, "win close")
+    solveMatchAll(cw, true)
+    check(cw._game_state and cw._game_state.show_all, "close probe: in celebration display")
+    cw:onClose()
+    check(cw._closed == true, "onClose marks screen closed")
+    local stars_before_close = cw.rewards_state.stars
+    fake_now = fake_now + 3.0
+    runScheduledTasks()
+    check(cw._feedback == nil, "stale win timer after onClose does nothing")
+    check(cw.rewards_state.stars == stars_before_close, "stars untouched after close")
+    print("[PASS] UI-4b. Celebration cancelled by undo / close (stale 3s timer guarded)")
+
+    -- 7. main.lua wiring: icon keys flow from modules into unit cards and home cards.
+    local Plugin = require("main")
+    local HomeScreen = require("mengmeng_home")
+    local function fakePlugin()
+        local f = {
+            path = plugin_path,
+            records = {},
+            prefs = { font_name = nil },
+            getUnitQuestions = function(_, mod, uid) return Registry.getUnitQuestions(mod, uid) end,
+            getAllQuestions = function(_, mod) return Registry.getAllQuestions(mod) end,
+            getStats = function(self2, mod)
+                return SRS.computeStats(Registry.getAllQuestions(mod), self2.records[mod.id] or {}, os.time())
+            end,
+            ensureLoaded = function() return true end,
+            refreshHomeScreen = function() end,
+            saveProgress = function() end,
+        }
+        -- inherit the real MengmengPlugin methods (buildUnitEntries, showUnitMenu, ...)
+        setmetatable(f, { __index = Plugin })
+        return f
+    end
+    local shizi_mod
+    for _, m in ipairs(all_modules) do if m.id == "shizi" then shizi_mod = m end end
+    check(shizi_mod ~= nil and shizi_mod.units[1].icon ~= nil, "shizi units carry icon keys")
+    local fp = fakePlugin()
+    fp.records.shizi = {}
+    local entries = Plugin.buildUnitEntries(fp, shizi_mod)
+    check(#entries.units == #shizi_mod.units, "buildUnitEntries: one card per unit")
+    check(entries.units[1].icon_key == shizi_mod.units[1].icon,
+        "unit card icon_key comes from module unit.icon")
+    check(#entries.specials == 3, "three quick-action cards (review / mistakes / all)")
+    check(entries.specials[1].icon_key == "clock" and entries.specials[1].title == "今日复习",
+        "quick-action cards wired with icons")
+    for _, u in ipairs(entries.units) do
+        check(u.icon_key ~= nil, "unit card has an icon_key: " .. u.title)
+    end
+    Plugin.showUnitMenu(fp, shizi_mod)
+    check(fp.unit_screen ~= nil, "showUnitMenu builds the custom unit screen")
+    local _, _, _, real_icons = collectWidgets(fp.unit_screen)
+    check(#real_icons >= 3, "real unit screen renders cartoon icons: " .. #real_icons)
+    Plugin.refreshUnitScreen(fp) -- must not error
+    fp.unit_screen:onClose()
+    check(fp.unit_screen == nil and fp.active_module == nil, "closing unit screen clears plugin refs")
+
+    local hs = HomeScreen:new{
+        modules = { { id = "shizi", name = "识字", badge = "字", icon = "book", desc = "大字认读",
+            order = 10, units = {}, getQuestions = function() return {} end } },
+        prefs = {},
+        get_summary = function()
+            return { due_count = 0, total = 0, seen_count = 0, mastered_count = 0 }
+        end,
+        get_rewards = function() return nil end,
+        on_select_module = function() end,
+        on_open_settings = function() end,
+        on_close = function() end,
+    }
+    local hbtns, _, _, hicons = collectWidgets(hs)
+    check(#hbtns >= 1 and type(hbtns[1].icon_factory) == "function",
+        "home card receives an icon_factory bound to module.icon")
+    check(#hicons >= 1, "home card renders its module icon widget")
+    print("[PASS] UI-7. main.lua wiring: module/unit/home icon keys flow into cards")
+
+    -- 8. Renderer registry: new question kinds can be registered without touching rebuild.
+    local crafted = 0
+    local reg_ok = QuizScreen.registerRenderer("custom_kind", {
+        render = function(screen, q, max_w, max_h)
+            crafted = crafted + 1
+            return UI.makeFittedText(q.prompt, "cfont", 30, max_w, max_h, {})
+        end,
+        footer = function(screen, q, ctx)
+            return UI.BigButton:new{
+                width = ctx.max_w, height = ctx.bh, title = "自定义按钮",
+                callback = function() screen._custom_tapped = true end,
+            }
+        end,
+    })
+    check(reg_ok == true, "registerRenderer accepts a valid spec")
+    check(QuizScreen.registerRenderer("bad", {}) == false, "registerRenderer rejects spec without render")
+    local cq = makeQuizScreen({ { id = "c:1", kind = "custom_kind", prompt = "自定义题" } })
+    check(crafted >= 1, "custom renderer invoked")
+    local custom_btn
+    for _, b in ipairs(collectWidgets(cq)) do
+        if b.title == "自定义按钮" then custom_btn = b end
+    end
+    check(custom_btn ~= nil, "custom footer rendered")
+    tapNode(custom_btn)
+    check(cq._custom_tapped == true, "custom footer callback works")
+    check(type(QuizScreen.RENDERERS.flashcard.render) == "function"
+        and type(QuizScreen.RENDERERS.game.footer) == "function",
+        "built-in renderers registered")
+    print("[PASS] UI-8. Renderer registry supports new question kinds without touching rebuild")
+
+    -- 9. Settings dialogs (extracted module) driven through the plugin facade.
+    local Settings = require("mengmeng_settings")
+    local msgs, saved_prefs, refreshed = {}, 0, 0
+    local fake_p = {
+        prefs = { shuffle_new = false, font_name = nil },
+        records = {},
+        modules = {},
+        unit_screen = nil,
+        savePrefs = function() saved_prefs = saved_prefs + 1 end,
+        saveProgress = function() end,
+        refreshVisibleScreens = function() refreshed = refreshed + 1 end,
+        message = function(_, text) msgs[#msgs + 1] = text end,
+        getStats = function()
+            return { total = 3, seen_count = 1, due_count = 0, weak_count = 0, mastered_count = 1 }
+        end,
+        getUnitQuestions = function() return {} end,
+    }
+    local function btnByPrefix(buttons, prefix)
+        for _, row in ipairs(buttons or {}) do
+            local item = row[1]
+            if item and type(item.text) == "string" and item.text:find(prefix, 1, true) then
+                return item
+            end
+        end
+    end
+    shown_widgets = {}
+    Settings.showSettingsDialog(fake_p, nil)
+    local dlg = shown_widgets[#shown_widgets]
+    check(dlg ~= nil and type(dlg.buttons) == "table", "settings dialog shown")
+    local shuffle_btn = btnByPrefix(dlg.buttons, "新题顺序：按单元顺序")
+    check(shuffle_btn ~= nil, "shuffle toggle button present")
+    shuffle_btn.callback()
+    check(fake_p.prefs.shuffle_new == true and saved_prefs == 1, "shuffle toggle persists via plugin:savePrefs")
+    dlg = shown_widgets[#shown_widgets]
+    local help_btn = btnByPrefix(dlg.buttons, "使用与扩展说明")
+    check(help_btn ~= nil, "help button present")
+    help_btn.callback()
+    check(#msgs == 1 and msgs[1]:find("艾宾浩斯", 1, true) ~= nil, "help text shown through plugin:message")
+    dlg = shown_widgets[#shown_widgets]
+    local stats_btn = btnByPrefix(dlg.buttons, "查看学习统计")
+    stats_btn.callback()
+    check(#msgs == 2 and msgs[2]:find("小小启蒙家总览", 1, true) ~= nil, "stats overview shown")
+    print("[PASS] UI-9. Settings dialogs extracted into mengmeng_settings still work")
+
+    -- 10. UI.buildCardGrid: shared layout helper for home & unit screen.
+    local g5 = UI.buildCardGrid({ 1, 2, 3, 4, 5 }, {
+        content_w = 1000, card_h = 100, gap = 20, cols = 2,
+        make_card = function() return HorizontalSpan:new{ width = 10 } end,
+    })
+    check(g5.cols == 2 and g5.rows == 3, "5 items in 2 cols => 3 rows")
+    check(g5.card_w == 490, "card width = (1000-20)/2 = 490, got " .. tostring(g5.card_w))
+    check(g5.widget ~= nil, "grid widget built")
+    local gempty = UI.buildCardGrid({}, { content_w = 1000, cols = 2, gap = 20, card_h = 10 })
+    check(gempty.rows == 1, "empty grid keeps one placeholder row")
+    print("[PASS] UI-10. UI.buildCardGrid shared layout helper verified")
 
     print(string.format("UI SMOKE ALL PASS — %d assertions", asserts))
 end

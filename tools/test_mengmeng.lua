@@ -180,6 +180,62 @@ local function run()
     check(Rewards.titleFor(st.stars) == "小小院士", "title unlock")
     print("[PASS] 7. Star / combo / title reward engine verified")
 
+    -- 8. Rewards transaction API + Paths config
+    local tx_state = Rewards.newState()
+    local r1, tx = Rewards.applyAnswer(tx_state, true)
+    check(r1.stars_gained >= 1 and tx_state.stars == r1.stars, "applyAnswer awards stars")
+    check(type(tx) == "table" and tx.before ~= nil and tx.after ~= nil, "applyAnswer returns tx token")
+    check(Rewards.rollback(tx_state, tx) == true, "rollback succeeds")
+    check(tx_state.stars == 0 and tx_state.combo == 0 and tx_state.total_right == 0,
+        "rollback restores full snapshot")
+    check(Rewards.rollback(tx_state, nil) == false, "rollback rejects nil tx")
+    check(Rewards.rollback(tx_state, {}) == false, "rollback rejects tx without snapshot")
+
+    local Paths = require("mengmeng_paths")
+    Paths.setRoot("/mnt/us/extensions/mengmeng.koplugin")
+    check(Paths.root() == "/mnt/us/extensions/mengmeng.koplugin", "Paths.root")
+    check(Paths.images() == "/mnt/us/extensions/mengmeng.koplugin/images", "Paths.images")
+    check(Paths.audio() == "/mnt/us/extensions/mengmeng.koplugin/audio", "Paths.audio")
+    Paths.setRoot(nil)
+    check(Paths.images() == nil and Paths.audio() == nil, "Paths cleared")
+    print("[PASS] 8. Rewards transaction & Paths config verified")
+
+    -- 9. Audio assets: every question.audio resolves to a real mp3; no answer leaks
+    local audio_refs, audio_keys = 0, {}
+    local leak = false
+    for _, mod in ipairs(modules) do
+        for _, u in ipairs(mod.units) do
+            for _, q in ipairs(Registry.getUnitQuestions(mod, u.id)) do
+                if mod.id == "yingyu" and q.audio and q.id:find(":en$") then leak = true end
+                if q.audio then
+                    audio_refs = audio_refs + 1
+                    audio_keys[q.audio] = true
+                    local path = plugin_path .. "/audio/" .. q.audio .. ".mp3"
+                    local f = io.open(path, "rb")
+                    check(f ~= nil, "missing audio file: " .. tostring(q.audio))
+                    if f then
+                        local head = f:read(4)
+                        f:seek("end")
+                        local size = f:seek()
+                        f:close()
+                        local b1 = head and string.byte(head, 1)
+                        local b2 = head and string.byte(head, 2)
+                        local ok = head and (head:sub(1, 3) == "ID3"
+                            or (b1 == 0xFF and b2 ~= nil and b2 >= 0xE0))
+                        check(ok == true, "invalid mp3 header: " .. tostring(q.audio))
+                        check(size and size > 800, "audio too small: " .. tostring(q.audio))
+                    end
+                end
+            end
+        end
+    end
+    local unique_audio = 0
+    for _ in pairs(audio_keys) do unique_audio = unique_audio + 1 end
+    check(audio_refs >= 224 and unique_audio >= 220,
+        string.format("audio coverage: %d refs / %d unique keys", audio_refs, unique_audio))
+    check(leak == false, "yingyu :en questions must not carry audio (would reveal the answer)")
+    print(string.format("[PASS] 9. Audio assets verified (%d refs / %d unique mp3)", audio_refs, unique_audio))
+
     print(string.format("ALL PASS — %d assertions", asserts))
 end
 

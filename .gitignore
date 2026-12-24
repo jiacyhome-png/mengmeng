@@ -3,3 +3,9 @@
 __MACOSX/
 *.tmp
 *.bak
+
+# 生成产物 / 临时缓存
+tools/icons_raw/
+tools/icons_pil/
+tools/content_report.txt
+tools/icon_preview_pil.png

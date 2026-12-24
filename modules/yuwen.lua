@@ -584,15 +584,23 @@ local function buildQuestions(unit_id)
     return qs
 end
 
+local UNIT_ICONS = {
+    fanyi = "chev_back", jinyi = "friend", liangci = "basket", magic = "magic_hat",
+    ziyin = "ear", pianpang = "magnifier", bihua = "tenframe", ciyu = "basket",
+    gushi = "scroll", chengyu = "cards", miyu = "mystery_box", guoxue = "book",
+    liyi = "thank", siji = "rainbow",
+}
+
 return {
     id = "yuwen",
     name = "语文",
     badge = "语",
+    icon = "scroll",
     desc = "语文 14 关趣味启蒙",
     order = 30,
     units = (function()
         local out = {}
-        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title } end
+        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
         return out
     end)(),
     getQuestions = function(unit_id) return buildQuestions(unit_id) end,

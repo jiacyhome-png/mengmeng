@@ -264,15 +264,22 @@ local function buildQuestions(unit_id)
     return qs
 end
 
+local UNIT_ICONS = {
+    shengmu = "train", shengmu2 = "mystery_box", yunmu = "rainbow",
+    yunmu2 = "shield", zhengti = "island", pindu = "cards",
+    shengdiao = "hill", s2h = "book",
+}
+
 return {
     id = "pinyin",
     name = "拼音",
     badge = "拼",
+    icon = "train",
     desc = "声母韵母与拼读声调",
     order = 20,
     units = (function()
         local out = {}
-        for _, g in ipairs(GROUPS) do out[#out + 1] = { id = g.id, title = g.title } end
+        for _, g in ipairs(GROUPS) do out[#out + 1] = { id = g.id, title = g.title, icon = UNIT_ICONS[g.id] } end
         return out
     end)(),
     getQuestions = function(unit_id) return buildQuestions(unit_id) end,

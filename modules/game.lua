@@ -243,15 +243,24 @@ local UNITS = {
     { id = "sum8", title = "第12关 · 凑八小能手", build = makeSum8 },
 }
 
+local UNIT_ICONS = {
+    spot_zi = "magnifier", spot_num = "tenframe", spot_diff = "eye",
+    spot_letter = "abc_blocks", spot_multi = "cards",
+    match_pinyin = "mystery_box", match_en = "abc_blocks",
+    match_antonym = "chev_back", match_shape = "triangle", match_nature = "forest",
+    sum10 = "tenframe", sum8 = "plus",
+}
+
 return {
     id = "game",
     name = "游戏",
     badge = "玩",
+    icon = "gamepad",
     desc = "12 关互动游戏随时玩",
     order = 60,
     units = (function()
         local out = {}
-        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title } end
+        for _, u in ipairs(UNITS) do out[#out + 1] = { id = u.id, title = u.title, icon = UNIT_ICONS[u.id] } end
         return out
     end)(),
     getQuestions = function(unit_id)
