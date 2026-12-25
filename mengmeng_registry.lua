@@ -126,6 +126,16 @@ function Registry.load(plugin_path, loader)
     end
     table.sort(files)
 
+    -- 跳过 macOS AppleDouble 资源派生文件（._*.lua）及隐藏文件：
+    -- 它们是二进制元数据，不是 Lua 模块，误加载会报 "unexpected symbol"。
+    local visible = {}
+    for _, f in ipairs(files) do
+        if not f:match("^%.") and f:match("%.lua$") then
+            visible[#visible + 1] = f
+        end
+    end
+    files = visible
+
     for _, filename in ipairs(files) do
         local chunk, err = loader(dir .. filename)
         if not chunk then

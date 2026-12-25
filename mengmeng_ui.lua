@@ -42,6 +42,7 @@ function UI.makeFittedText(text, font_name, desired_px, max_w, max_h, opts)
             bold = opts.bold or false,
             fgcolor = opts.fgcolor or Blitbuffer.COLOR_BLACK,
             padding = 0,
+            max_width = opts.max_width,
         }
         local size = tw:getSize()
         local rw = (max_w and size.w > max_w and size.w > 0) and (max_w / size.w) or 1
@@ -134,9 +135,12 @@ local BigButton = InputContainer:extend{
 function BigButton:init()
     local border = math.max(2, Screen:scaleBySize(2.5))
     local radius = Screen:scaleBySize(14)
-    local pad = math.floor(Screen:scaleBySize(14))
     local inner_w = self.width - border * 2
     local inner_h = self.height - border * 2
+    -- 矮卡片（二级页顶部快捷条）收紧内边距与行距，防止两行文字挤出文本列压到图标
+    local compact = inner_h < math.floor(Screen:scaleBySize(110))
+    local pad = math.floor(Screen:scaleBySize(compact and 6 or 14))
+    local vgap = math.floor(Screen:scaleBySize(compact and 2 or 6))
 
     local left = nil
     local gap = 0
@@ -191,24 +195,24 @@ function BigButton:init()
         self.title, self.font_name,
         math.floor(Screen:scaleBySize(title_px)),
         text_w, math.floor(inner_h * 0.40),
-        { bold = self.bold, fgcolor = Blitbuffer.COLOR_BLACK }
+        { bold = self.bold, fgcolor = Blitbuffer.COLOR_BLACK, max_width = text_w }
     )
     if self.subtitle ~= "" then
-        rows[#rows + 1] = VerticalSpan:new{ width = Screen:scaleBySize(6) }
+        rows[#rows + 1] = VerticalSpan:new{ width = vgap }
         rows[#rows + 1] = UI.makeFittedText(
             self.subtitle, "cfont",
             math.floor(Screen:scaleBySize(16)),
             text_w, math.floor(inner_h * 0.24),
-            { fgcolor = Blitbuffer.COLOR_GRAY_3 }
+            { fgcolor = Blitbuffer.COLOR_GRAY_3, max_width = text_w }
         )
     end
     if self.stats_line ~= "" then
-        rows[#rows + 1] = VerticalSpan:new{ width = Screen:scaleBySize(6) }
+        rows[#rows + 1] = VerticalSpan:new{ width = vgap }
         rows[#rows + 1] = UI.makeFittedText(
             self.stats_line, "cfont",
             math.floor(Screen:scaleBySize(15)),
             text_w, math.floor(inner_h * 0.22),
-            { fgcolor = Blitbuffer.COLOR_DARK_GRAY }
+            { fgcolor = Blitbuffer.COLOR_DARK_GRAY, max_width = text_w }
         )
     end
 

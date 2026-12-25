@@ -118,9 +118,9 @@ function Settings.showParentGate(plugin, on_pass)
         }}
     end
     buttons[#buttons + 1] = {{ text = "取消", callback = close }}
+    -- KOReader ButtonDialog 只渲染 title（TextBoxWidget），不渲染 text 字段
     dialog = ButtonDialog:new{
-        title = "家长验证",
-        text = string.format("请选择 %d + %d 的答案（防止宝宝误入设置）", p.a, p.b),
+        title = string.format("家长验证\n请选择 %d + %d 的答案（防止宝宝误入设置）", p.a, p.b),
         buttons = buttons,
     }
     UIManager:show(dialog)
@@ -135,8 +135,9 @@ function Settings.showOnboarding(plugin)
         if plugin.savePrefs then plugin:savePrefs() end
     end
     dialog = ButtonDialog:new{
-        title = "给家长的话",
-        text = table.concat({
+        title = table.concat({
+            "给家长的话",
+            "",
             "欢迎使用「小小启蒙家」！",
             "",
             "• 首页点大卡片选主题 → 选关卡 → 宝宝点大按钮作答。",
@@ -331,17 +332,78 @@ function Settings.showSettingsDialog(plugin, mod)
             plugin:savePrefs()
             Settings.showSettingsDialog(plugin, mod)
         end }}
-    -- 朗读声音开关
+    -- 朗读声音：纯开关（开/关持久化，不自动试听）
     local sound_on = plugin.prefs.sound_enabled ~= false
-    local audio_ok = Audio.available()
-    buttons[#buttons + 1] = {{ text = "朗读声音：" .. (sound_on and "开" or "关")
-            .. (audio_ok and "" or "（未检测到音频）"),
+    local audio_info = Audio.detect()
+    local audio_ok = audio_info.available == true
+    local verified = audio_ok and Audio.isVerified()
+    local sound_suffix = ""
+    if not audio_ok then
+        sound_suffix = "（未检测到音频：" .. tostring(audio_info.reason) .. "）"
+    elseif sound_on and verified then
+        sound_suffix = "（已就绪）"
+    elseif sound_on then
+        sound_suffix = "（未校准）"
+    end
+    buttons[#buttons + 1] = {{ text = "朗读声音：" .. (sound_on and "开" or "关") .. sound_suffix,
         callback = function()
             close()
             plugin.prefs.sound_enabled = not sound_on
             plugin:savePrefs()
+            if not plugin.prefs.sound_enabled then
+                Audio.stop()
+            end
             Settings.showSettingsDialog(plugin, mod)
         end }}
+    -- 独立「试听朗读」：已校准直接播 ui_read；未校准则自动校准（8 个候选）后播放
+    local function runAudioCalibration()
+        local started, why = Audio.calibrateStart()
+        if not started then
+            plugin:message("无法开始音频校准：" .. tostring(why))
+            return
+        end
+        plugin:message("正在校准音频格式（约 20 秒），完成后会自动播放试听……")
+        local function pollCalib(tries)
+            UIManager:scheduleIn(0.8, function()
+                if Audio.calibStatus() == "done" then
+                    local best, good = Audio.calibFinish()
+                    if not best then
+                        plugin:message("音频校准失败：没有可用的播放格式。")
+                        return
+                    end
+                    Audio.play("ui_read")
+                    plugin:message(string.format(
+                        "校准完成：%s（%dHz %s，实测 %.2fs / 标准 2.30s）。\n%s\n已自动播放试听。",
+                        tostring(best.id), best.rate,
+                        best.channels == 2 and "立体声" or "单声道",
+                        best.elapsed or -1,
+                        good and "已选定该格式用于所有朗读。" or "警告：所有候选时长都偏离标准，仍可能不理想。"))
+                elseif tries > 1 then
+                    pollCalib(tries - 1)
+                else
+                    plugin:message("音频校准超时，请重试「试听朗读」。")
+                end
+            end)
+        end
+        pollCalib(40)
+    end
+    if audio_ok then
+        buttons[#buttons + 1] = {{ text = "试听朗读", callback = function()
+            close()
+            if Audio.hasCalibration() then
+                Audio.play("ui_read")
+                plugin:message("正在播放试听朗读。")
+            else
+                runAudioCalibration()
+            end
+        end }}
+        if Audio.hasCalibration() then
+            buttons[#buttons + 1] = {{ text = "重新校准音频格式（约 20 秒）", callback = function()
+                close()
+                runAudioCalibration()
+            end }}
+        end
+    end
     -- 自动朗读开关
     buttons[#buttons + 1] = {{ text = "自动朗读题目：" .. (plugin.prefs.auto_audio == false and "关" or "开"),
         callback = function()
@@ -350,12 +412,6 @@ function Settings.showSettingsDialog(plugin, mod)
             plugin:savePrefs()
             Settings.showSettingsDialog(plugin, mod)
         end }}
-    if audio_ok and sound_on then
-        buttons[#buttons + 1] = {{ text = "试听朗读（听一听）", callback = function()
-            close()
-            Audio.play("ui_read")
-        end }}
-    end
     buttons[#buttons + 1] = {{ text = "切换显示字体", callback = function()
         close(); Settings.showFontPicker(plugin)
     end }}

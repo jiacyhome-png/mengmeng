@@ -42,6 +42,7 @@ local QuizScreen = InputContainer:extend{
     on_rewards_change = nil,
     on_save = nil,
     on_answer = nil, -- 每题正式提交（继续下一题）后回调：on_answer(correct)
+    on_answer_undo = nil, -- 提交后撤销时回调：on_answer_undo(correct)，用于回退每日统计
     on_replay = nil, -- 结算页「再玩一轮」回调
     on_close = nil,
     on_retry_missed = nil,
@@ -131,6 +132,8 @@ function QuizScreen:init()
     self._feedback = nil
     self._game_state = nil
     self._closed = false
+    -- 与 Session:answer() 一一对应的已提交奖励事务栈，供提交后撤销回滚。
+    self._committed_txs = {}
     if Device:hasKeys() then
         self.key_events = { Close = { { Device.input.group.Back } } }
     end
@@ -177,11 +180,15 @@ function QuizScreen:soundEnabled()
     return not (self.prefs and self.prefs.sound_enabled == false)
 end
 
--- 当前题的朗读音频是否可用（配置开启 + 音频链路可用 + 文件存在）
+-- 当前题的朗读音频是否可用（配置开启 + 音频链路可用 + 试听检测已通过 + 文件存在）
+-- 试听检测成功前不展示「听一听」，避免宝宝点了没反应。
 function QuizScreen:canPlayAudio(q)
     if not q or not q.audio then return false end
     if not self:soundEnabled() then return false end
     if not Audio.available() then return false end
+    -- 最近一次播放若被证实失败，立即撤回入口
+    Audio.refreshVerified()
+    if not Audio.isVerified() then return false end
     return Audio.resolve(q.audio) ~= nil
 end
 
@@ -196,7 +203,14 @@ function QuizScreen:makeListenButton(q, width, height)
         title = "听一听",
         font_name = self.font_name,
         bold = true,
-        callback = function() Audio.play(key) end,
+        callback = function()
+            if not Audio.play(key) then
+                -- 蓝牙刚连接/路由切换时重探测后再播一次
+                Audio.reset()
+                Audio.detect(true)
+                Audio.play(key)
+            end
+        end,
     }
 end
 
@@ -205,6 +219,7 @@ end
 function QuizScreen:feedbackAudioKey(q, right_text)
     if not q then return nil end
     if not self:soundEnabled() or not Audio.available() then return nil end
+    if not Audio.isVerified() then return nil end
     if q.id and q.id:find(":en$") and right_text and right_text ~= "" then
         local key = "yingyu_" .. tostring(right_text):lower()
         if Audio.resolve(key) ~= nil then return key end
@@ -221,15 +236,30 @@ function QuizScreen:autoPlayFor(q)
     end
     if not q.audio then return end
     if self._autoplay_qid == q.id then return end
-    if not Audio.available() then return end
+    if not Audio.resolve(q.audio) then return end -- 当前链路无可播素材（如 PCM 缺失）
+    if not Audio.available() then
+        Audio.detect(true)
+        if not Audio.available() then return end
+    end
+    Audio.refreshVerified()
+    if not Audio.isVerified() then return end
     self._autoplay_qid = q.id
-    Audio.play(q.audio)
+    if not Audio.play(q.audio) then
+        -- 蓝牙刚连接时音频路由可能未就绪：重探测并延迟重试一次
+        Audio.reset()
+        Util.scheduleIn(1.0, function()
+            if self._closed or self._autoplay_qid ~= q.id or self._feedback then return end
+            Audio.detect(true)
+            Audio.play(q.audio)
+        end)
+    end
 end
 
 -- 反馈页语音：夸奖 / 鼓励
 function QuizScreen:playFeedbackAudio(correct, reward)
     if not self:soundEnabled() then return end
     if not Audio.available() then return end
+    if not Audio.isVerified() then return end
     local clip
     if correct then
         clip = (reward and (reward.stars_gained or 0) > 1) and "ui_praise_2" or "ui_praise_1"
@@ -270,7 +300,13 @@ function QuizScreen:advance()
     self._last_advance = now
     local fb = self._feedback
     if not fb then return end
-    self.session:answer(fb.correct)
+    local res = self.session:answer(fb.correct)
+    if not res then return end
+    -- 记录本次提交对应的奖励事务；只有 Session:undo() 成功时才回滚它。
+    self._committed_txs[#self._committed_txs + 1] = {
+        tx = fb.rewards_tx,
+        correct = fb.correct == true,
+    }
     if self.on_answer then self.on_answer(fb.correct == true) end
     if self.on_save then self.on_save() end
     resetTransient(self)
@@ -294,6 +330,15 @@ function QuizScreen:undo()
         return
     end
     if self.session:undo() then
+        -- 已提交的答案被撤销：同步回滚该题的星星/连击与每日统计，
+        -- 防止「答对 → 继续 → 撤销」循环刷星。
+        local entry = table.remove(self._committed_txs)
+        if entry then
+            if Rewards.rollback(self.rewards_state, entry.tx) then
+                if self.on_rewards_change then self.on_rewards_change(self.rewards_state) end
+            end
+            if self.on_answer_undo then self.on_answer_undo(entry.correct) end
+        end
         if self.on_save then self.on_save() end
         resetTransient(self)
         self:rebuild(false)

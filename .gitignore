@@ -1,13 +1,16 @@
 .DS_Store
 ._*
 __MACOSX/
+Thumbs.db
+Desktop.ini
 *.tmp
 *.bak
+*.swp
+*.log
 
-# 生成产物 / 临时缓存
-tools/icons_raw/
-tools/icons_pil/
-tools/content_report.txt
-tools/icon_preview_pil.png
-
+# 仅运行所需的插件文件入库：开发/生成/测试工具与中间产物全部忽略
+tools/
 __pycache__/
+*.pyc
+*.flac
+*.wav

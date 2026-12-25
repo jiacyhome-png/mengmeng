@@ -89,7 +89,7 @@ function MengmengUnitScreen:rebuild(skip_dirty)
 
     -- 顶部快捷条：今日复习 / 错题本 / 综合练习
     local specials = e.specials or {}
-    local strip_h = sc(78)
+    local strip_h = sc(88)
     local strip_gap = sc(12)
     local strip = nil
     if #specials > 0 then

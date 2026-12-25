@@ -359,7 +359,7 @@ return {
     name = "看图乐园",
     badge = "图",
     icon = "cards",
-    desc = "看图听音 认物数数 影子找一找（3 岁启蒙）",
+    desc = "看图听音 认物数数",
     order = 5,
     units = (function()
         local out = {}

@@ -284,6 +284,15 @@ function MengmengPlugin:recordDailyAnswer(correct)
     self:saveDaily()
 end
 
+-- 提交后撤销时回退该题的每日统计，避免与星星一起被刷高
+function MengmengPlugin:undoDailyAnswer(correct)
+    self.daily = self.daily or {}
+    local e = dailyEntry(self)
+    e.stage = math.max(0, (e.stage or 0) - 1)
+    if correct then e.seen = math.max(0, (e.seen or 0) - 1) end
+    self:saveDaily()
+end
+
 -- 累加学习时长（秒）；单次最多计 30 分钟，避免挂机虚高
 function MengmengPlugin:recordDailyStudyTime(secs)
     secs = tonumber(secs) or 0
@@ -314,8 +323,7 @@ function MengmengPlugin:showRestReminder(minutes, on_rest)
         buttons[#buttons + 1] = { { text = "知道啦", callback = dismiss } }
     end
     dialog = ButtonDialog:new{
-        title = "休息一下眼睛",
-        text = string.format("今天已经学了 %d 分钟啦！\n看看远处、伸伸懒腰，休息一会儿再玩吧～", minutes),
+        title = string.format("休息一下眼睛\n今天已经学了 %d 分钟啦！\n看看远处、伸伸懒腰，休息一会儿再玩吧～", minutes),
         buttons = buttons,
     }
     UIManager:show(dialog)
@@ -356,8 +364,7 @@ function MengmengPlugin:showDailyLimitDialog(on_ok)
     local lim = tonumber(self.prefs and self.prefs.daily_limit) or 20
     local dialog
     dialog = ButtonDialog:new{
-        title = "今天学得真棒！",
-        text = string.format("今天已经学满 %d 分钟啦！\n小眼睛和脑袋都要休息，明天再来玩吧～", lim),
+        title = string.format("今天学得真棒！\n今天已经学满 %d 分钟啦！\n小眼睛和脑袋都要休息，明天再来玩吧～", lim),
         buttons = { { { text = on_ok and "好的，今天到这里" or "知道啦", callback = function()
             if dialog then UIManager:close(dialog) end
             if on_ok then on_ok() end
@@ -500,6 +507,19 @@ local function formatUnitMandatory(s)
     end
 end
 
+-- 顶部快捷条宽度有限，综合练习统计用短文案避免挤到图标与标题
+local function formatStripStats(s)
+    if s.due_count > 0 and s.new_count > 0 then
+        return string.format("复习 %d · 新 %d", s.due_count, s.new_count)
+    elseif s.due_count > 0 then
+        return string.format("复习 %d / %d", s.due_count, s.total)
+    elseif s.new_count > 0 then
+        return string.format("新 %d / %d 题", s.new_count, s.total)
+    else
+        return "今日已完成 ✓"
+    end
+end
+
 -- 二级目录数据：顶部快捷条（复习/错题/综合）+ 单元大卡片列表（带图标）。
 function MengmengPlugin:buildUnitEntries(mod)
     local now = os.time()
@@ -525,7 +545,7 @@ function MengmengPlugin:buildUnitEntries(mod)
         {
             title = "综合练习",
             icon_key = "book",
-            stats = formatUnitMandatory(all_stats),
+            stats = formatStripStats(all_stats),
             callback = function() self:startAllUnits(mod) end,
         },
     }
@@ -639,6 +659,7 @@ function MengmengPlugin:launchSession(mod, title, questions, queue_mode, source_
                 if self.quiz_screen then self.quiz_screen:onClose() end
             end)
         end,
+        on_answer_undo = function(correct) self:undoDailyAnswer(correct) end,
         on_close = function()
             if self.quiz_screen == screen then self.quiz_screen = nil end
             if self._quiz_started then
