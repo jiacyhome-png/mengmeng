@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""用 macOS 系统 TTS（say）+ LAME 生成离线朗读 mp3，写入 audio/。
+"""【旧方案/备用】用 macOS 系统 TTS（say）+ LAME 生成离线朗读 mp3，写入 audio/。
+
+当前发布的音色由 tools/gen_audio_qwen.py（本地 ComfyUI + Qwen3-TTS 25 岁亲和女声）生成；
+本脚本保留作为无 ComfyUI 环境时的兜底生成工具，任务清单/输出格式与之一致。
 
 内容：
   - 识字（modules/shizi.lua 的 176 题）：每个字生成 "字，首个组词" 的朗读

@@ -37,7 +37,7 @@
 | 主页直启 | 可在 Kindle 书架生成独立图标，一键进入 |
 | 卡通图标 | 211 张灰度卡通图标（本地 ComfyUI / Z-Image 重绘，`tools/comfy_icons.py` 可一键再生）：识字/英语配图、喇叭、关卡大卡片图标 + 8 张影子轮廓（`tools/make_shadows.py` 由原图生成） |
 | 胜利展示 | 翻牌/凑数游戏完成后整盘翻面停留 3 秒庆祝，可点「继续」提前进入反馈 |
-| 朗读声音 | 复用 Kindle 固件 `gst-launch-0.10 → mixersink → 蓝牙音响`：进入题目自动朗读、固定位置「听一听」按钮、答对/答错语音反馈；445 个 mp3（识字/英语/游戏题干/图片题题干/界面语音） |
+| 朗读声音 | 复用 Kindle 固件 `gst-launch-0.10 → mixersink → 蓝牙音响`：进入题目自动朗读、固定位置「听一听」按钮、答对/答错语音反馈；445 个 mp3（Qwen3-TTS 25 岁亲和女声：中文 Serena，英文女教师克隆；识字/英语/游戏题干/图片题题干/界面语音） |
 | 反馈再听一遍 | 反馈页固定「🔊 再听一遍」：识字题读字词，英语「中译英」题（题干不读音防泄答）答完后读正确答案的英文单词 |
 | 3 岁启蒙 | 一键切到适龄模式：只显示适龄学科与关卡（看图乐园全部 12 关 + 英语含「听音选图」+ 识字/游戏精选）、每轮最多 8 题、选择题 2 个选项、游戏失误上限放宽；家长可随时切回全部内容 |
 | 看图乐园 | 3 岁专属纯图片题：认一认（动物/水果/交通工具/形状/身体）+ 数一数（n1–n5 / 6–10）+ 影子配对 + 比一比（大小/长短/高矮）+ 图片版找一找 + 图片翻牌配对 + 图片找不同，大图片按钮作答，不依赖识字，自动朗读题干 |
@@ -372,7 +372,7 @@ return {
 | `explain` | — | 反馈页讲解 |
 | `visual` | — | `{ grid = true }` 显示田字格 |
 | `icon` | — | 配图 key（`images/<key>.png`，由 `tools/comfy_icons.py` 生成）；缺图自动降级为纯文字 |
-| `audio` | — | 朗读音频 key（`audio/<key>.mp3`，由 `tools/gen_audio.py` 生成）；缺文件/设备不支持时静默降级 |
+| `audio` | — | 朗读音频 key（`audio/<key>.mp3`，由 `tools/gen_audio_qwen.py`（Qwen3-TTS 25 岁亲和女声）生成，旧方案 `tools/gen_audio.py` 备用）；缺文件/设备不支持时静默降级 |
 | `game` | game | 游戏载荷，见下 |
 
 **游戏载荷**
@@ -467,7 +467,11 @@ mengmeng.koplugin/
     ├── test_game.lua          互动游戏状态机测试（纯逻辑）
     ├── test_audio.lua         音频后端测试（依赖注入，离线可跑）
     ├── test_ui_smoke.lua      UI 交互测试（模拟真实点击 + 渲染器注册 + 设置对话框）
-    ├── gen_audio.py           用 macOS TTS + LAME 生成 audio/ 全套 mp3 朗读（需 lupa + lameenc）
+    ├── gen_audio_qwen.py      【主】用本地 ComfyUI + Qwen3-TTS（中文 Serena / 英文女教师克隆音色）生成 audio/ 全套 mp3
+    ├── audio_qc_whisper.py    Whisper 回读质检 worker（防多字/漏字，gen_audio_qwen.py 自动启动）
+    ├── tempo_stretch.swift    AVAudioUnitTimePitch 不变调变速（中文统一 ×0.88）
+    ├── voice_refs/            音色参考：en_teacher_ref.flac（英文女教师 VoiceDesign 参考音）
+    ├── gen_audio.py           旧方案：用 macOS say + LAME 生成 audio/ 全套 mp3（需 lupa + lameenc）
     ├── probe_audio.sh         在 Kindle 上探测 gst/mixersink/蓝牙管线（只读）
     ├── run_audit.py           内容审计入口
     ├── audit_content.lua      内容审计（非法 UTF-8、选项重复、组词缺字等）
@@ -527,15 +531,22 @@ Audio.stop()                             -- 可选：立即停止
 `mengmeng_audio.lua` 不依赖任何 UI/KOReader 模块（纯 Lua+os/io），外部副作用全部可注入，
 见 `tools/test_audio.lua` 的用法。
 
-重新生成朗读音频（macOS 本机）：
+重新生成朗读音频（macOS 本机，当前音色：Qwen3-TTS 25 岁亲和女声）：
 
 ```sh
-python3 tools/gen_audio.py                 # 全部（shizi,yingyu,game,ui,qimeng；已存在跳过）
-python3 tools/gen_audio.py --only shizi    # 仅识字
-python3 tools/gen_audio.py --force         # 全部重生成
+python3 tools/gen_audio_qwen.py            # 全部 445 条（已存在跳过，可断点续跑）
+python3 tools/gen_audio_qwen.py --force    # 全部重生成
+python3 tools/gen_audio_qwen.py --only shizi --limit 3 --force   # 先试听 3 条
+python3 tools/gen_audio_qwen.py --keys shizi_虎,yingyu_cat --force
 ```
 
-依赖 `lameenc`（`pip install lameenc`）+ `lupa` + 系统 `say` / `afconvert`。
+- 中文：本地 ComfyUI 的 `qwen3-tts-comfyui` 节点，CustomVoice 预设 **Serena**（幼儿园老师语气）+ 后期变速 ×0.88（保持音高，约慢 13%）；
+  识字字与词之间停顿统一收紧到 0.32s。
+- 英文：VoiceClone（参考 `tools/voice_refs/en_teacher_ref.flac`，25 岁美式英语女教师音色）。
+- 质检：合成后用 Whisper small（`tools/audio_qc_whisper.py`，模型在 `~/ComfyUI-Shared/models/whisper-small`）回读比对拼音，防止多字/漏字；不达标自动换 seed 重试。`--no-asr` 可关闭。
+- 依赖 `lameenc` + `lupa` + `afconvert` + `swiftc`，以及 ComfyUI venv 里的 `transformers`/`torch`/`pypinyin`。
+
+旧方案（macOS `say`）：`python3 tools/gen_audio.py [--only shizi] [--force]`，依赖 `say`/`afconvert`/`lameenc`/`lupa`。
 
 ---
 
